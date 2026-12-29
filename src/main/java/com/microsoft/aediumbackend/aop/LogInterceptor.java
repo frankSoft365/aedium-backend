@@ -28,16 +28,24 @@ public class LogInterceptor {
         stopWatch.start();
         String uuid = UUID.randomUUID().toString();
         Object[] args = joinPoint.getArgs();
-        String params = "[ " + StringUtils.join(args, ", ") + " ]";
         RequestAttributes requestAttributes = RequestContextHolder.getRequestAttributes();
-        HttpServletRequest request = ((ServletRequestAttributes) requestAttributes).getRequest();
-        String url = request.getRequestURI();
-        String remoteHost = request.getRemoteAddr();
+        HttpServletRequest request = requestAttributes instanceof ServletRequestAttributes servletAttributes
+                ? servletAttributes.getRequest()
+                : null;
+        String url = request == null ? "" : request.getRequestURI();
+        String remoteHost = request == null ? "" : request.getRemoteAddr();
+        String params = isAgentRequest(url)
+                ? "[ REDACTED ]"
+                : "[ " + StringUtils.join(args, ", ") + " ]";
         log.info("request start : uuid : {} | requestUrl : {} | hostUrl : {} | params : {}", uuid, url, remoteHost, params);
         Object result = joinPoint.proceed();
         stopWatch.stop();
         long totalTimeMillis = stopWatch.getTotalTimeMillis();
         log.info("request end : uuid : {} | requestUrl : {} | costTime : {}ms", uuid, url, totalTimeMillis);
         return result;
+    }
+
+    private boolean isAgentRequest(String url) {
+        return url != null && (url.startsWith("/agent/") || "/agent".equals(url));
     }
 }

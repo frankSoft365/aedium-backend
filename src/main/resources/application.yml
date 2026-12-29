@@ -70,3 +70,9 @@ agent:
     request-timeout-ms: ${AGENT_LLM_REQUEST_TIMEOUT_MS:60000}
     max-tokens: ${AGENT_LLM_MAX_TOKENS:2048}
     temperature: ${AGENT_LLM_TEMPERATURE:0.7}
+  chat:
+    history-window: ${AGENT_CHAT_HISTORY_WINDOW:20}
+    tool-result-max-chars: ${AGENT_CHAT_TOOL_RESULT_MAX_CHARS:8000}
+    max-model-steps: ${AGENT_CHAT_MAX_MODEL_STEPS:6}
+    max-tool-calls: ${AGENT_CHAT_MAX_TOOL_CALLS:8}
+    turn-timeout-ms: ${AGENT_CHAT_TURN_TIMEOUT_MS:60000}

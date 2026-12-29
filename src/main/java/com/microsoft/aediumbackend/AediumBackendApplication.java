@@ -6,7 +6,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 @SpringBootApplication
-@MapperScan("com.microsoft.aediumbackend.mapper")
+@MapperScan({"com.microsoft.aediumbackend.mapper", "com.microsoft.aediumbackend.agent.mapper"})
 @EnableScheduling
 public class AediumBackendApplication {
 
