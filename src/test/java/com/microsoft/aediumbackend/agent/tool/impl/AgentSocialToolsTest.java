@@ -171,6 +171,10 @@ class AgentSocialToolsTest {
         assertTrue(((String) result.get("bio")).endsWith("…(内容已截断)"));
         assertEquals(2000, ((String) result.get("about")).length());
 
+        assertEquals(1, context.getUserRefs().size());
+        assertEquals(21L, context.getUserRefs().get(0).getUserId());
+        assertEquals("读者甲", context.getUserRefs().get(0).getUsername());
+
         when(agentUserMapper.findPublicProfile(404L)).thenReturn(null);
         AgentToolException exception = assertThrows(AgentToolException.class,
                 () -> tool.execute(context, Map.of("userId", 404L)));
@@ -196,6 +200,9 @@ class AgentSocialToolsTest {
         assertEquals("avatar", items.get(0).avatar());
         assertEquals(1, result.get("total"));
         verify(agentUserMapper).searchUsers("读者", 10);
+        assertEquals(1, context.getUserRefs().size());
+        assertEquals(21L, context.getUserRefs().get(0).getUserId());
+        assertEquals("读者甲", context.getUserRefs().get(0).getUsername());
     }
 
     @Test
@@ -239,6 +246,9 @@ class AgentSocialToolsTest {
         assertEquals(5, captor.getValue().getSize());
         assertEquals(time, captor.getValue().getLastCreatedAt());
         assertEquals(21L, captor.getValue().getLastId());
+        assertEquals(1, context.getUserRefs().size());
+        assertEquals(21L, context.getUserRefs().get(0).getUserId());
+        assertEquals("读者甲", context.getUserRefs().get(0).getUsername());
     }
 
     @Test

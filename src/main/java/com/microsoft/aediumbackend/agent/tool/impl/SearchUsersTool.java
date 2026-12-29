@@ -59,6 +59,7 @@ public class SearchUsersTool implements AgentTool {
                     continue;
                 }
                 items.add(new AgentUserSummary(row.getId(), row.getUsername(), row.getAvatar()));
+                context.addUserRef(row.getId(), row.getUsername());
             }
         }
         Map<String, Object> result = new LinkedHashMap<>();

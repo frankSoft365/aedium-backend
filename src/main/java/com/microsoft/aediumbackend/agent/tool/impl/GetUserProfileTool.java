@@ -50,6 +50,7 @@ public class GetUserProfileTool implements AgentTool {
         if (row == null) {
             throw new AgentToolException("用户不存在");
         }
+        context.addUserRef(row.getId(), row.getUsername());
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("userId", row.getId());
         result.put("username", row.getUsername());

@@ -1,6 +1,7 @@
 package com.microsoft.aediumbackend.agent.context;
 
 import com.microsoft.aediumbackend.agent.dto.AgentCitation;
+import com.microsoft.aediumbackend.agent.dto.AgentUserRef;
 import com.microsoft.aediumbackend.agent.tool.AgentTime;
 import com.microsoft.aediumbackend.model.dto.article.response.ArticleDetail;
 import com.microsoft.aediumbackend.model.dto.article.response.ArticlePreview;
@@ -17,6 +18,7 @@ public class AgentTurnContext {
     private final Long conversationId;
     private final String turnId;
     private final Map<Long, AgentCitation> citations = new LinkedHashMap<>();
+    private final Map<Long, AgentUserRef> userRefs = new LinkedHashMap<>();
     private Long assistantMessageId;
 
     public AgentTurnContext(Long userId, Long conversationId, String turnId) {
@@ -75,5 +77,16 @@ public class AgentTurnContext {
 
     public List<AgentCitation> getCitations() {
         return new ArrayList<>(citations.values());
+    }
+
+    public void addUserRef(Long userId, String username) {
+        if (userId == null) {
+            return;
+        }
+        userRefs.putIfAbsent(userId, new AgentUserRef(userId, username));
+    }
+
+    public List<AgentUserRef> getUserRefs() {
+        return new ArrayList<>(userRefs.values());
     }
 }

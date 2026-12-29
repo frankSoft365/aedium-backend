@@ -65,6 +65,7 @@ public class GetFollowingTool implements AgentTool {
                     continue;
                 }
                 items.add(new AgentUserSummary(user.getId(), user.getUsername(), user.getImage()));
+                context.addUserRef(user.getId(), user.getUsername());
             }
         }
         Map<String, Object> result = new LinkedHashMap<>();

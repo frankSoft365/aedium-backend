@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.microsoft.aediumbackend.agent.dto.AgentCitation;
+import com.microsoft.aediumbackend.agent.dto.AgentUserRef;
 import com.microsoft.aediumbackend.agent.dto.AgentConversationPageVO;
 import com.microsoft.aediumbackend.agent.dto.AgentConversationVO;
 import com.microsoft.aediumbackend.agent.dto.AgentMessageVO;
@@ -189,6 +190,10 @@ public class AgentConversationService {
                 if (!citations.isEmpty()) {
                     content += citationNote(citations);
                 }
+                List<AgentUserRef> userRefs = parseUserRefs(row.getExtra());
+                if (!userRefs.isEmpty()) {
+                    content += userNote(userRefs);
+                }
                 List<AgentPendingAction> actions = actionsByMessage.get(row.getId());
                 if (actions != null && !actions.isEmpty()) {
                     content += actionOutcomeNote(actions);
@@ -267,6 +272,40 @@ public class AgentConversationService {
         } catch (IllegalArgumentException ignored) {
             return List.of();
         }
+    }
+
+    private List<AgentUserRef> parseUserRefs(Map<String, Object> extra) {
+        if (extra == null || extra.get("userRefs") == null) {
+            return List.of();
+        }
+        try {
+            List<AgentUserRef> parsed = objectMapper.convertValue(
+                    extra.get("userRefs"),
+                    new TypeReference<List<AgentUserRef>>() {
+                    }
+            );
+            return parsed == null ? List.of() : parsed;
+        } catch (IllegalArgumentException ignored) {
+            return List.of();
+        }
+    }
+
+    private String userNote(List<AgentUserRef> userRefs) {
+        StringBuilder note = new StringBuilder("\n[系统注记] 该轮涉及用户（后续轮次可直接使用这些 userId）：");
+        boolean first = true;
+        for (AgentUserRef ref : userRefs) {
+            if (ref.getUserId() == null) {
+                continue;
+            }
+            if (!first) {
+                note.append("；");
+            }
+            first = false;
+            note.append("userId=").append(ref.getUserId())
+                    .append(" ").append(ref.getUsername() == null ? "" : ref.getUsername());
+        }
+        note.append("。");
+        return note.toString();
     }
 
     private String actionStatusText(String status) {

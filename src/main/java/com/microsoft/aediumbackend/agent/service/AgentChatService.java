@@ -6,6 +6,7 @@ import com.microsoft.aediumbackend.agent.context.AgentTurnContext;
 import com.microsoft.aediumbackend.agent.context.AgentUserContext;
 import com.microsoft.aediumbackend.agent.dto.AgentChatRequest;
 import com.microsoft.aediumbackend.agent.dto.AgentCitation;
+import com.microsoft.aediumbackend.agent.dto.AgentUserRef;
 import com.microsoft.aediumbackend.agent.entity.AgentConversation;
 import com.microsoft.aediumbackend.agent.llm.AgentLlmException;
 import com.microsoft.aediumbackend.agent.llm.LlmChatRequest;
@@ -436,6 +437,10 @@ public class AgentChatService {
         Map<String, Object> extra = new LinkedHashMap<>();
         extra.put("finishReason", finishReason);
         extra.put("citations", task.turnContext.getCitations());
+        List<AgentUserRef> userRefs = task.turnContext.getUserRefs();
+        if (!userRefs.isEmpty()) {
+            extra.put("userRefs", userRefs);
+        }
         if (!task.actionIds.isEmpty()) {
             extra.put("actionIds", task.actionIds);
         }

@@ -352,6 +352,52 @@ class AgentConversationServiceTest {
     }
 
     @Test
+    @DisplayName("加载历史：助手消息追加涉及用户 ID 注记，供追问轮直接取真实 userId")
+    void loadRecentHistory_appendsUserRefNote() {
+        AgentMessage m2 = message(2L, "ASSISTANT", "有1位用户Xiemingzhen关注了您");
+        Map<String, Object> extra = new LinkedHashMap<>();
+        extra.put("citations", List.of(
+                Map.of("articleId", 12L, "title", "设计文章",
+                        "authorName", "作者乙", "publishAt", "2026-12-01T08:00:00")
+        ));
+        extra.put("userRefs", List.of(
+                Map.of("userId", 2078770329305284609L, "username", "Xiemingzhen"),
+                Map.of("userId", 2058768239488499714L, "username", "Franksoft")
+        ));
+        m2.setExtra(extra);
+        AgentMessage m1 = message(1L, "USER", "有几个人关注我了呀？");
+        when(messageMapper.selectList(any())).thenReturn(new ArrayList<>(List.of(m2, m1)));
+        AgentPendingAction executed = new AgentPendingAction();
+        executed.setId(7L);
+        executed.setMessageId(2L);
+        executed.setToolName("follow_user");
+        executed.setStatus(AgentPendingAction.STATUS_EXECUTED);
+        when(actionMapper.selectList(any())).thenReturn(List.of(executed));
+
+        List<LlmMessage> history = service.loadRecentHistory(5L, 20);
+
+        String content = history.get(1).content();
+        assertTrue(content.startsWith("有1位用户Xiemingzhen关注了您"));
+        assertTrue(content.contains("[系统注记] 该轮涉及用户"));
+        assertTrue(content.contains("userId=2078770329305284609 Xiemingzhen"));
+        assertTrue(content.contains("userId=2058768239488499714 Franksoft"));
+        assertTrue(content.contains("后续轮次可直接使用这些 userId"));
+        assertTrue(content.indexOf("该轮引用文章") < content.indexOf("该轮涉及用户"));
+        assertTrue(content.indexOf("该轮涉及用户") < content.indexOf("该轮提案后续结局"));
+    }
+
+    @Test
+    @DisplayName("加载历史：无涉及用户的助手消息不追加用户注记")
+    void loadRecentHistory_noUserRefNoteWithoutUserRefs() {
+        AgentMessage m1 = message(1L, "ASSISTANT", "普通回答");
+        m1.setExtra(Map.of("finishReason", "stop", "citations", List.of()));
+        when(messageMapper.selectList(any())).thenReturn(new ArrayList<>(List.of(m1)));
+
+        List<LlmMessage> history = service.loadRecentHistory(5L, 20);
+        assertEquals("普通回答", history.get(0).content());
+    }
+
+    @Test
     @DisplayName("用户名查询失败时回退为用户+id")
     void getUsername_fallback() {
         when(agentUserMapper.findPublicProfile(1L)).thenReturn(null);
