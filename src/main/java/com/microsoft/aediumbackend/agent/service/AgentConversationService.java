@@ -11,9 +11,11 @@ import com.microsoft.aediumbackend.agent.dto.AgentMessageVO;
 import com.microsoft.aediumbackend.agent.dto.AgentUserProfileRow;
 import com.microsoft.aediumbackend.agent.entity.AgentConversation;
 import com.microsoft.aediumbackend.agent.entity.AgentMessage;
+import com.microsoft.aediumbackend.agent.entity.AgentPendingAction;
 import com.microsoft.aediumbackend.agent.llm.LlmMessage;
 import com.microsoft.aediumbackend.agent.mapper.AgentConversationMapper;
 import com.microsoft.aediumbackend.agent.mapper.AgentMessageMapper;
+import com.microsoft.aediumbackend.agent.mapper.AgentPendingActionMapper;
 import com.microsoft.aediumbackend.agent.mapper.AgentUserMapper;
 import com.microsoft.aediumbackend.agent.tool.AgentCursorCodec;
 import com.microsoft.aediumbackend.commen.ErrorCode;
@@ -39,15 +41,18 @@ public class AgentConversationService {
     private final AgentConversationMapper conversationMapper;
     private final AgentMessageMapper messageMapper;
     private final AgentUserMapper agentUserMapper;
+    private final AgentPendingActionMapper actionMapper;
     private final ObjectMapper objectMapper;
 
     public AgentConversationService(AgentConversationMapper conversationMapper,
                                     AgentMessageMapper messageMapper,
                                     AgentUserMapper agentUserMapper,
+                                    AgentPendingActionMapper actionMapper,
                                     ObjectMapper objectMapper) {
         this.conversationMapper = conversationMapper;
         this.messageMapper = messageMapper;
         this.agentUserMapper = agentUserMapper;
+        this.actionMapper = actionMapper;
         this.objectMapper = objectMapper;
     }
 
@@ -170,6 +175,7 @@ public class AgentConversationService {
                         .last("LIMIT " + limit)
         );
         Collections.reverse(rows);
+        Map<Long, List<AgentPendingAction>> actionsByMessage = loadActionsByMessage(rows);
         List<LlmMessage> history = new ArrayList<>();
         for (AgentMessage row : rows) {
             if (row.getContent() == null || row.getContent().isBlank()) {
@@ -178,10 +184,63 @@ public class AgentConversationService {
             if (ROLE_USER.equals(row.getRole())) {
                 history.add(LlmMessage.user(row.getContent()));
             } else if (ROLE_ASSISTANT.equals(row.getRole())) {
-                history.add(LlmMessage.assistant(row.getContent()));
+                String content = row.getContent();
+                List<AgentPendingAction> actions = actionsByMessage.get(row.getId());
+                if (actions != null && !actions.isEmpty()) {
+                    content += actionOutcomeNote(actions);
+                }
+                history.add(LlmMessage.assistant(content));
             }
         }
         return history;
+    }
+
+    private Map<Long, List<AgentPendingAction>> loadActionsByMessage(List<AgentMessage> rows) {
+        List<Long> assistantIds = rows.stream()
+                .filter(row -> ROLE_ASSISTANT.equals(row.getRole()) && row.getId() != null)
+                .map(AgentMessage::getId)
+                .toList();
+        if (assistantIds.isEmpty()) {
+            return Map.of();
+        }
+        List<AgentPendingAction> actions = actionMapper.selectList(
+                new LambdaQueryWrapper<AgentPendingAction>()
+                        .in(AgentPendingAction::getMessageId, assistantIds)
+                        .orderByAsc(AgentPendingAction::getId)
+        );
+        Map<Long, List<AgentPendingAction>> grouped = new LinkedHashMap<>();
+        if (actions != null) {
+            for (AgentPendingAction action : actions) {
+                grouped.computeIfAbsent(action.getMessageId(), key -> new ArrayList<>()).add(action);
+            }
+        }
+        return grouped;
+    }
+
+    private String actionOutcomeNote(List<AgentPendingAction> actions) {
+        StringBuilder note = new StringBuilder("\n[系统注记] 该轮提案后续结局：");
+        for (int i = 0; i < actions.size(); i++) {
+            AgentPendingAction action = actions.get(i);
+            if (i > 0) {
+                note.append("；");
+            }
+            note.append("#").append(action.getId()).append(" ").append(action.getToolName())
+                    .append("=").append(actionStatusText(action.getStatus()));
+        }
+        note.append("。以上为历史结局，本轮如需新操作必须重新调用写工具。");
+        return note.toString();
+    }
+
+    private String actionStatusText(String status) {
+        return switch (status == null ? "" : status) {
+            case AgentPendingAction.STATUS_PENDING -> "待用户确认";
+            case AgentPendingAction.STATUS_EXECUTING -> "执行中";
+            case AgentPendingAction.STATUS_EXECUTED -> "已确认执行";
+            case AgentPendingAction.STATUS_FAILED -> "执行失败";
+            case AgentPendingAction.STATUS_CANCELLED -> "用户已取消";
+            case AgentPendingAction.STATUS_EXPIRED -> "已过期失效";
+            default -> status;
+        };
     }
 
     public String getUsername(Long userId) {

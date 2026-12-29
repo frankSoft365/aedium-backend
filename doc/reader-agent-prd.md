@@ -190,7 +190,7 @@ aedium-backend ── /agent/** 新模块
 ### 5.4 模型接入
 
 - **供应商已定：智谱开放平台 GLM**，通过其 OpenAI 兼容接口接入：`baseUrl = https://open.bigmodel.cn/api/paas/v4`（Chat Completions：`/chat/completions`）。
-- **当前模型选型：`glm-4-flash`，thinking 关闭**（`AGENT_LLM_MODEL` 可配置，官方免费快照 `glm-4-flash-250414` 可替换）。GLM-4-Flash 支持流式输出与 Function Calling，不支持 thinking 参数；关闭 thinking 时请求体不发送 `thinking` 字段（仅当切换到支持 thinking 的模型并显式开启 `AGENT_LLM_THINKING_ENABLED=true` 时才发送 `thinking: {"type":"enabled"}`）。
+- **当前模型选型：`glm-4-air`，thinking 关闭**（`AGENT_LLM_MODEL` 可配置替换）。当前模型支持流式输出与 Function Calling（真实端到端冒烟验证）；关闭 thinking 时请求体不发送 `thinking` 字段（仅当切换到支持 thinking 的模型并显式开启 `AGENT_LLM_THINKING_ENABLED=true` 时才发送 `thinking: {"type":"enabled"}`）。选型变更原因：`glm-4-flash` 在冒烟中会机械复制历史助手话术、不调用写工具即声称已生成提案（提示词加固与历史注记均无法纠正），升级 `glm-4-air` 后同场景全部通过。
 - 配置项全部可配：`AGENT_LLM_BASE_URL`、`AGENT_LLM_API_KEY`、`AGENT_LLM_MODEL`、`AGENT_LLM_THINKING_ENABLED`、超时、`maxTokens`、`temperature`；API Key 只从环境变量/部署配置注入，不入库、不入仓库。
 - 必须具备：流式输出、工具调用（function/tool calling）、系统提示词；协议保持 OpenAI 兼容，后续可配置化替换供应商/模型。
 - 预算上限与数据合规见「待确认问题」Q1。
@@ -552,7 +552,7 @@ aedium-backend ── /agent/** 新模块
 ### 14.1 主要风险
 
 1. **ES 搜索前置依赖（已解决）**：原 `ArticleSyncService` 半成品已在 ES 搜索改造中补齐（增量同步、is_delete 过滤、字段补齐、启动全量同步开关、检索接口），不再阻塞 Agent 开发。
-2. **LLM 成本与数据合规**：供应商已定为智谱 GLM、当前模型 `glm-4-flash`（thinking 关闭）；对话与文章正文会发送给智谱开放平台；预算上限与数据合规/隐私政策仍待确认。
+2. **LLM 成本与数据合规**：供应商已定为智谱 GLM、当前模型 `glm-4-air`（thinking 关闭）；对话与文章正文会发送给智谱开放平台；预算上限与数据合规/隐私政策仍待确认。
 3. **确认流程被绕过**：必须保证写操作只能经 confirm 接口执行，模型输出不可信；需要代码评审与 AC-12/AC-17 双重验证。
 4. **幻觉与错引**：依赖提示词 + 后端引用校验，仍需评测集回归。
 5. **配置中的明文凭据**：`application.yml` 目前含明文第三方凭据（ES、frank-api、OSS）；Agent 新增配置必须走环境变量，存量凭据建议单独立项整改。
@@ -561,7 +561,7 @@ aedium-backend ── /agent/** 新模块
 
 | 编号 | 问题 | 建议默认方案 |
 |------|------|--------------|
-| Q1 | 智谱 GLM 的预算上限、是否允许文章正文发送给智谱开放平台 | 模型已定为 `glm-4-flash`（thinking 关闭，可配置替换）；供应商为智谱 GLM（OpenAI 兼容接口）；预算按轮限额，具体额度与数据合规待确认 |
+| Q1 | 智谱 GLM 的预算上限、是否允许文章正文发送给智谱开放平台 | 模型已定为 `glm-4-air`（thinking 关闭，可配置替换）；供应商为智谱 GLM（OpenAI 兼容接口）；预算按轮限额，具体额度与数据合规待确认 |
 | Q2 | 是否允许未登录用户只读问答 | 本期不允许，仅登录用户 |
 | Q3 | 推荐（P1）是否纳入本期第一版上线 | 放到 M3，不阻塞 MVP |
 | Q4 | 会话与动作审计数据的保留期限 | 会话软删可保留 30 天；审计 ≥90 天 |

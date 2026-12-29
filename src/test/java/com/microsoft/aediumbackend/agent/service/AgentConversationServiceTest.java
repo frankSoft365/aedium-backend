@@ -10,9 +10,11 @@ import com.microsoft.aediumbackend.agent.dto.AgentConversationVO;
 import com.microsoft.aediumbackend.agent.dto.AgentMessageVO;
 import com.microsoft.aediumbackend.agent.entity.AgentConversation;
 import com.microsoft.aediumbackend.agent.entity.AgentMessage;
+import com.microsoft.aediumbackend.agent.entity.AgentPendingAction;
 import com.microsoft.aediumbackend.agent.llm.LlmMessage;
 import com.microsoft.aediumbackend.agent.mapper.AgentConversationMapper;
 import com.microsoft.aediumbackend.agent.mapper.AgentMessageMapper;
+import com.microsoft.aediumbackend.agent.mapper.AgentPendingActionMapper;
 import com.microsoft.aediumbackend.agent.mapper.AgentUserMapper;
 import com.microsoft.aediumbackend.commen.ErrorCode;
 import com.microsoft.aediumbackend.exception.BusinessException;
@@ -54,6 +56,8 @@ class AgentConversationServiceTest {
     private AgentMessageMapper messageMapper;
     @Mock
     private AgentUserMapper agentUserMapper;
+    @Mock
+    private AgentPendingActionMapper actionMapper;
 
     private AgentConversationService service;
 
@@ -62,11 +66,12 @@ class AgentConversationServiceTest {
         MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
         TableInfoHelper.initTableInfo(assistant, AgentConversation.class);
         TableInfoHelper.initTableInfo(assistant, AgentMessage.class);
+        TableInfoHelper.initTableInfo(assistant, AgentPendingAction.class);
     }
 
     @BeforeEach
     void setUp() {
-        service = new AgentConversationService(conversationMapper, messageMapper, agentUserMapper, new ObjectMapper());
+        service = new AgentConversationService(conversationMapper, messageMapper, agentUserMapper, actionMapper, new ObjectMapper());
     }
 
     @Test
@@ -256,6 +261,50 @@ class AgentConversationServiceTest {
 
         assertTrue(service.loadRecentHistory(5L, 0).isEmpty());
         verify(messageMapper, org.mockito.Mockito.times(1)).selectList(any());
+    }
+
+    @Test
+    @DisplayName("加载历史：有提案的助手消息追加结局注记，无提案消息保持原样")
+    void loadRecentHistory_appendsActionOutcomeNote() {
+        AgentMessage m2 = message(2L, "ASSISTANT", "已生成待确认操作");
+        AgentMessage m1 = message(1L, "USER", "点赞");
+        when(messageMapper.selectList(any())).thenReturn(new ArrayList<>(List.of(m2, m1)));
+        AgentPendingAction executed = new AgentPendingAction();
+        executed.setId(7L);
+        executed.setMessageId(2L);
+        executed.setToolName("like_target");
+        executed.setStatus(AgentPendingAction.STATUS_EXECUTED);
+        AgentPendingAction cancelled = new AgentPendingAction();
+        cancelled.setId(8L);
+        cancelled.setMessageId(2L);
+        cancelled.setToolName("create_comment");
+        cancelled.setStatus(AgentPendingAction.STATUS_CANCELLED);
+        when(actionMapper.selectList(any())).thenReturn(List.of(executed, cancelled));
+
+        List<LlmMessage> history = service.loadRecentHistory(5L, 20);
+
+        assertEquals("点赞", history.get(0).content());
+        String content = history.get(1).content();
+        assertTrue(content.startsWith("已生成待确认操作"));
+        assertTrue(content.contains("#7 like_target=已确认执行"));
+        assertTrue(content.contains("#8 create_comment=用户已取消"));
+        assertTrue(content.contains("本轮如需新操作必须重新调用写工具"));
+    }
+
+    @Test
+    @DisplayName("加载历史：提案仍待确认时注记为待用户确认")
+    void loadRecentHistory_pendingActionNote() {
+        AgentMessage m1 = message(1L, "ASSISTANT", "已生成待确认操作");
+        when(messageMapper.selectList(any())).thenReturn(new ArrayList<>(List.of(m1)));
+        AgentPendingAction pending = new AgentPendingAction();
+        pending.setId(9L);
+        pending.setMessageId(1L);
+        pending.setToolName("follow_user");
+        pending.setStatus(AgentPendingAction.STATUS_PENDING);
+        when(actionMapper.selectList(any())).thenReturn(List.of(pending));
+
+        List<LlmMessage> history = service.loadRecentHistory(5L, 20);
+        assertTrue(history.get(0).content().contains("#9 follow_user=待用户确认"));
     }
 
     @Test
