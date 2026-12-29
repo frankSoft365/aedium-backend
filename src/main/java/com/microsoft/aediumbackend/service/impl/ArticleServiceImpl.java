@@ -7,6 +7,7 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.microsoft.aediumbackend.commen.CursorPage;
 import com.microsoft.aediumbackend.commen.ErrorCode;
 import com.microsoft.aediumbackend.exception.BusinessException;
+import com.microsoft.aediumbackend.es.ArticleSyncService;
 import com.microsoft.aediumbackend.mapper.ArticleMapper;
 import com.microsoft.aediumbackend.mapper.ArticleTopicMapper;
 import com.microsoft.aediumbackend.mapper.TopicMapper;
@@ -58,6 +59,8 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article> impl
     private ArticleTopicMapper articleTopicMapper;
     @Resource
     private CommentCountService commentCountService;
+    @Resource
+    private ArticleSyncService articleSyncService;
     @Lazy
     @Autowired
     private RepostService repostService;
@@ -211,6 +214,7 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article> impl
                 handleTopics(topicNames, articleId);
             }
 
+            articleSyncService.syncArticleAfterCommit(articleId);
             return articleId;
         }
         if (PublishStatusEnum.SCHEDULED.equals(enumByValue)) {
@@ -289,6 +293,7 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article> impl
         if (!success) {
             throw new BusinessException(ErrorCode.DATABASE_ERROR, DATABASE_DELETE_FAILED);
         }
+        articleSyncService.syncArticleAfterCommit(articleId);
     }
 
     private Article publishRequestToArticle(ArticlePublishRequest request) {

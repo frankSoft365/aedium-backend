@@ -127,4 +127,9 @@ public class ErrorDescriptionConstant {
     public static final String REPOST_MULTIPLE_TIMES = "不能重复转发";
     public static final String REPOST_NOT_FOUND = "转发不存在";
 
+    /**
+     * search
+     */
+    public static final String SEARCH_SERVICE_ERROR = "搜索服务暂时不可用";
+
 }

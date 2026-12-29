@@ -17,6 +17,10 @@ spring:
   servlet:
     multipart:
       max-file-size: 5MB
+  elasticsearch:
+    uris: ${ES_URIS:http://localhost:9200}
+    username: ${ES_USERNAME:}
+    password: ${ES_PASSWORD:}
 # 登录令牌配置 开发环境 false 只在HTTPS协议下传输
 secure:
   cookie: false
@@ -51,3 +55,7 @@ frank:
 cache:
   comments:
     enabled: true
+# es 同步配置：是否在启动时强制全量重建索引（索引为空时会自动全量同步）
+search:
+  sync:
+    full-on-startup: ${ES_FULL_SYNC_ON_STARTUP:false}

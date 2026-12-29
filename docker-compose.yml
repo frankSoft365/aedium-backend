@@ -29,6 +29,24 @@ services:
       retries: 5
     restart: always
 
+  es-container:
+    image: elasticsearch:9.5.9
+    container_name: aedium-es
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    ports:
+      - "9200:9200"
+    volumes:
+      - es-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9200/_cluster/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: always
+
   app-container:
     build:
       context: .
@@ -48,13 +66,17 @@ services:
       MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD}
       REDIS_HOST: redis-container
       REDIS_PORT: 6379
+      ES_URIS: http://es-container:9200
     depends_on:
       mysql-container:
         condition: service_healthy
       redis-container:
+        condition: service_healthy
+      es-container:
         condition: service_healthy
     restart: always
 
 volumes:
   mysql-data:
   redis-data:
+  es-data:

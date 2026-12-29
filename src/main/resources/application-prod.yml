@@ -17,6 +17,10 @@ spring:
   servlet:
     multipart:
       max-file-size: 10MB
+  elasticsearch:
+    uris: ${ES_URIS:http://es-container:9200}
+    username: ${ES_USERNAME:}
+    password: ${ES_PASSWORD:}
 
 secure:
   cookie: true

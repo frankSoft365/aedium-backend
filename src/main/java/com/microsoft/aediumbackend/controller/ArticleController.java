@@ -5,6 +5,7 @@ import com.microsoft.aediumbackend.commen.DeleteRequest;
 import com.microsoft.aediumbackend.commen.ErrorCode;
 import com.microsoft.aediumbackend.commen.Result;
 import com.microsoft.aediumbackend.exception.BusinessException;
+import com.microsoft.aediumbackend.es.ArticleSyncService;
 import com.microsoft.aediumbackend.mapper.ArticleMapper;
 import com.microsoft.aediumbackend.model.dto.article.request.*;
 import com.microsoft.aediumbackend.model.dto.article.response.ArticleDetail;
@@ -12,6 +13,7 @@ import com.microsoft.aediumbackend.model.dto.article.response.ArticlePreview;
 import com.microsoft.aediumbackend.model.dto.article.response.OperationResult;
 import com.microsoft.aediumbackend.model.entity.Article;
 import com.microsoft.aediumbackend.service.ArticleService;
+import com.microsoft.aediumbackend.utils.BlockNoteUtils;
 import com.microsoft.aediumbackend.utils.CurrentHold;
 import jakarta.annotation.Resource;
 import jakarta.validation.Valid;
@@ -29,6 +31,8 @@ public class ArticleController {
     private ArticleService articleService;
     @Resource
     private ArticleMapper articleMapper;
+    @Resource
+    private ArticleSyncService articleSyncService;
 
     /**
      * 发布文章
@@ -133,6 +137,7 @@ public class ArticleController {
         if (rows == 0) {
             throw new BusinessException(ErrorCode.NOT_FOUND_ERROR, ARTICLE_NOT_FOUND);
         }
+        articleSyncService.syncArticle(updateRequest.getArticleId());
 
         return Result.success();
     }
@@ -166,6 +171,11 @@ public class ArticleController {
             articleService.unpinArticleByCreator(req.getArticleId(), userId);
         }
         return Result.success();
+    }
+
+    @PostMapping("/extractPlainText")
+    public Result<String> extractPlainText(@Valid @RequestBody ExtractPlainTextRequest req) {
+        return Result.success(BlockNoteUtils.extractPlainText(req.getJsonString()));
     }
 
 }
