@@ -9,6 +9,7 @@ import com.microsoft.aediumbackend.agent.context.AgentTurnContext;
 import com.microsoft.aediumbackend.agent.context.AgentUserContext;
 import com.microsoft.aediumbackend.agent.llm.LlmTool;
 import com.microsoft.aediumbackend.agent.llm.LlmToolCall;
+import com.microsoft.aediumbackend.agent.service.AgentActionService;
 import com.microsoft.aediumbackend.exception.BusinessException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -24,10 +25,13 @@ public class AgentToolRegistry {
 
     private final Map<String, AgentTool> tools;
     private final AgentChatProperties properties;
+    private final AgentActionService actionService;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
-    public AgentToolRegistry(List<AgentTool> toolList, AgentChatProperties properties) {
+    public AgentToolRegistry(List<AgentTool> toolList, AgentChatProperties properties,
+                             AgentActionService actionService) {
         this.properties = properties;
+        this.actionService = actionService;
         this.tools = new LinkedHashMap<>();
         if (toolList != null) {
             for (AgentTool tool : toolList) {
@@ -61,6 +65,9 @@ public class AgentToolRegistry {
         }
 
         try {
+            if (tool instanceof AbstractWriteTool writeTool) {
+                return executeWriteTool(context, writeTool, arguments, start);
+            }
             Object raw = AgentUserContext.callAs(context.getUserId(), () -> tool.execute(context, arguments));
             String json = serializeResult(raw);
             int maxChars = Math.max(50, properties.getToolResultMaxChars() - 100);
@@ -82,6 +89,28 @@ public class AgentToolRegistry {
                     context.getConversationId(), context.getTurnId(), toolName, e.getClass().getSimpleName());
             return finishError(context, toolName, start, "工具执行失败，请稍后重试");
         }
+    }
+
+    private ToolExecution executeWriteTool(AgentTurnContext context, AbstractWriteTool writeTool,
+                                           Map<String, Object> arguments, long start) {
+        Map<String, Object> proposal = AgentUserContext.callAs(context.getUserId(),
+                () -> actionService.createProposal(context, writeTool, writeTool.prepare(context, arguments)));
+        Map<String, Object> modelResult = new LinkedHashMap<>();
+        modelResult.put("status", "PENDING_CONFIRMATION");
+        modelResult.put("actionId", proposal.get("actionId"));
+        modelResult.put("summary", proposal.get("summary"));
+        modelResult.put("message", "已生成待确认操作，等待用户在界面上确认后才执行");
+        String json;
+        try {
+            json = objectMapper.writeValueAsString(modelResult);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("序列化提案结果失败", e);
+        }
+        long durationMs = (System.nanoTime() - start) / 1_000_000;
+        log.info("agent write tool proposed: conversationId={}, turnId={}, toolName={}, actionId={}, durationMs={}",
+                context.getConversationId(), context.getTurnId(), writeTool.name(),
+                proposal.get("actionId"), durationMs);
+        return new ToolExecution(writeTool.name(), true, json, durationMs, List.of(proposal));
     }
 
     private Map<String, Object> parseArguments(String arguments) {
@@ -139,6 +168,11 @@ public class AgentToolRegistry {
         return null;
     }
 
-    public record ToolExecution(String toolName, boolean success, String contentJson, long durationMs) {
+    public record ToolExecution(String toolName, boolean success, String contentJson, long durationMs,
+                                List<Map<String, Object>> proposals) {
+
+        public ToolExecution(String toolName, boolean success, String contentJson, long durationMs) {
+            this(toolName, success, contentJson, durationMs, List.of());
+        }
     }
 }

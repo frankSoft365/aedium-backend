@@ -44,6 +44,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executors;
@@ -157,7 +158,7 @@ class AgentChatServiceTest {
         assertEquals(4, request.messages().size());
         assertEquals("system", request.messages().get(0).role());
         assertTrue(request.messages().get(0).content().contains("测试用户"));
-        assertTrue(request.messages().get(0).content().contains("只读模式"));
+        assertTrue(request.messages().get(0).content().contains("待用户确认"));
         assertEquals("历史提问", request.messages().get(1).content());
         assertEquals("历史回答", request.messages().get(2).content());
         assertEquals("你好", request.messages().get(3).content());
@@ -325,6 +326,46 @@ class AgentChatServiceTest {
         assertTrue(body.contains("已达到最大处理步数"));
         assertTrue(body.contains("\"finishReason\":\"max_steps\""));
         assertTrue(body.contains("event:done"));
+    }
+
+    @Test
+    @DisplayName("写工具提案发送 action_proposal 事件并持久化 actionIds")
+    void chat_writeToolProposalEmitsActionEvent() throws Exception {
+        stubTurnBasics(List.of());
+        when(toolRegistry.llmTools()).thenReturn(List.of(
+                new LlmTool("like_target", "点赞", Map.of("type", "object"))
+        ));
+        llmClient.enqueue(Step.response(List.of(), new LlmChatResponse(
+                "", List.of(new LlmToolCall("call_w1", "like_target", "{\"targetType\":1,\"targetId\":12}")),
+                "tool_calls", null)));
+        llmClient.enqueue(Step.response(List.of("已生成待确认操作"), new LlmChatResponse(
+                "已生成待确认操作", List.of(), "stop", null)));
+        Map<String, Object> proposal = new LinkedHashMap<>();
+        proposal.put("actionId", 5L);
+        proposal.put("toolName", "like_target");
+        proposal.put("summary", "给文章《设计文章》点赞");
+        proposal.put("params", Map.of("targetType", 1, "targetId", 12L));
+        proposal.put("editable", false);
+        proposal.put("expireAt", "2026-12-29T12:10:00");
+        when(toolRegistry.execute(any(AgentTurnContext.class), any(LlmToolCall.class))).thenAnswer(invocation -> {
+            AgentTurnContext context = invocation.getArgument(0);
+            assertEquals(102L, context.getAssistantMessageId());
+            return new AgentToolRegistry.ToolExecution("like_target", true,
+                    "{\"status\":\"PENDING_CONFIRMATION\",\"actionId\":5}", 3, List.of(proposal));
+        });
+
+        String body = performChatAndRead("{\"conversationId\":10,\"message\":\"帮我点赞这篇\"}");
+
+        assertTrue(body.contains("event:action_proposal"));
+        assertTrue(body.contains("\"summary\":\"给文章《设计文章》点赞\""));
+        assertOrder(body, "event:meta", "event:action_proposal", "\"text\":\"已生成待确认操作\"", "event:done");
+        List<LlmMessage> secondMessages = llmClient.requests.get(1).messages();
+        assertTrue(secondMessages.get(3).content().contains("PENDING_CONFIRMATION"));
+
+        ArgumentCaptor<Map<String, Object>> extraCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(conversationService, timeout(2000))
+                .updateAssistantMessage(eq(102L), eq("已生成待确认操作"), extraCaptor.capture());
+        assertEquals(List.of(5L), extraCaptor.getValue().get("actionIds"));
     }
 
     @Test

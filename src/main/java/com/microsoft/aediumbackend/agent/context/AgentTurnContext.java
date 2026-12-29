@@ -17,6 +17,7 @@ public class AgentTurnContext {
     private final Long conversationId;
     private final String turnId;
     private final Map<Long, AgentCitation> citations = new LinkedHashMap<>();
+    private Long assistantMessageId;
 
     public AgentTurnContext(Long userId, Long conversationId, String turnId) {
         this.userId = userId;
@@ -34,6 +35,14 @@ public class AgentTurnContext {
 
     public String getTurnId() {
         return turnId;
+    }
+
+    public Long getAssistantMessageId() {
+        return assistantMessageId;
+    }
+
+    public void setAssistantMessageId(Long assistantMessageId) {
+        this.assistantMessageId = assistantMessageId;
     }
 
     public void addArticleCitation(ArticlePreview preview) {

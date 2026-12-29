@@ -76,3 +76,4 @@ agent:
     max-model-steps: ${AGENT_CHAT_MAX_MODEL_STEPS:6}
     max-tool-calls: ${AGENT_CHAT_MAX_TOOL_CALLS:8}
     turn-timeout-ms: ${AGENT_CHAT_TURN_TIMEOUT_MS:60000}
+    action-expire-minutes: ${AGENT_CHAT_ACTION_EXPIRE_MINUTES:10}

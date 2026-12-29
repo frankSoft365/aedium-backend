@@ -37,6 +37,19 @@ class AgentControllerAuthTest {
     }
 
     @Test
+    @DisplayName("未登录确认/取消/查询动作均返回 HTTP 401")
+    void actions_unauthenticatedReturn401() throws Exception {
+        mockMvc.perform(post("/agent/actions/5/confirm")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/agent/actions/5/cancel"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/agent/actions/5"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
     @DisplayName("无效 token 调用 /agent/chat 返回 HTTP 401")
     void chat_invalidTokenReturns401() throws Exception {
         mockMvc.perform(post("/agent/chat")

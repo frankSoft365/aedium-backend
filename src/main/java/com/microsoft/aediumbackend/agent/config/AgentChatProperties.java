@@ -13,4 +13,5 @@ public class AgentChatProperties {
     private int maxModelSteps = 6;
     private int maxToolCalls = 8;
     private long turnTimeoutMs = 60000;
+    private int actionExpireMinutes = 10;
 }

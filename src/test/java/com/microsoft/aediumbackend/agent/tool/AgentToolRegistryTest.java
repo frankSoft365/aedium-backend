@@ -4,6 +4,7 @@ import com.microsoft.aediumbackend.agent.config.AgentChatProperties;
 import com.microsoft.aediumbackend.agent.context.AgentTurnContext;
 import com.microsoft.aediumbackend.agent.llm.LlmTool;
 import com.microsoft.aediumbackend.agent.llm.LlmToolCall;
+import com.microsoft.aediumbackend.agent.service.AgentActionService;
 import com.microsoft.aediumbackend.commen.ErrorCode;
 import com.microsoft.aediumbackend.exception.BusinessException;
 import com.microsoft.aediumbackend.utils.CurrentHold;
@@ -20,6 +21,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 @DisplayName("Agent 工具注册表测试")
 class AgentToolRegistryTest {
@@ -40,7 +46,7 @@ class AgentToolRegistryTest {
             result.put("name", "结果");
             return result;
         });
-        AgentToolRegistry registry = new AgentToolRegistry(List.of(tool), new AgentChatProperties());
+        AgentToolRegistry registry = new AgentToolRegistry(List.of(tool), new AgentChatProperties(), null);
         CurrentHold.setCurrentId(77L);
 
         AgentToolRegistry.ToolExecution execution = registry.execute(
@@ -61,7 +67,7 @@ class AgentToolRegistryTest {
     @DisplayName("工具定义转换为 LLM 工具描述")
     void llmTools_mapsDefinitions() {
         AgentTool tool = stubTool("demo_tool", (context, args) -> Map.of("ok", true));
-        AgentToolRegistry registry = new AgentToolRegistry(List.of(tool), new AgentChatProperties());
+        AgentToolRegistry registry = new AgentToolRegistry(List.of(tool), new AgentChatProperties(), null);
 
         List<LlmTool> tools = registry.llmTools();
         assertEquals(1, tools.size());
@@ -74,7 +80,7 @@ class AgentToolRegistryTest {
     @DisplayName("未知工具和非法 JSON 参数返回错误结果")
     void execute_invalidToolAndArguments() {
         AgentToolRegistry registry = new AgentToolRegistry(List.of(stubTool("demo_tool", (c, a) -> Map.of())),
-                new AgentChatProperties());
+                new AgentChatProperties(), null);
 
         AgentToolRegistry.ToolExecution unknown = registry.execute(
                 new AgentTurnContext(1L, 2L, "turn"),
@@ -107,8 +113,7 @@ class AgentToolRegistryTest {
         AgentTool runtimeTool = stubTool("runtime_tool", (context, args) -> {
             throw new IllegalStateException("敏感数据库细节");
         });
-        AgentToolRegistry registry = new AgentToolRegistry(List.of(businessTool, runtimeTool),
-                new AgentChatProperties());
+        AgentToolRegistry registry = new AgentToolRegistry(List.of(businessTool, runtimeTool), new AgentChatProperties(), null);
 
         AgentToolRegistry.ToolExecution business = registry.execute(
                 new AgentTurnContext(1L, 2L, "turn"),
@@ -132,7 +137,7 @@ class AgentToolRegistryTest {
         AgentTool longTool = stubTool("long_tool", (context, args) -> Map.of("text", "a".repeat(500)));
         AgentChatProperties properties = new AgentChatProperties();
         properties.setToolResultMaxChars(160);
-        AgentToolRegistry registry = new AgentToolRegistry(List.of(longTool), properties);
+        AgentToolRegistry registry = new AgentToolRegistry(List.of(longTool), properties, null);
 
         AgentToolRegistry.ToolExecution execution = registry.execute(
                 new AgentTurnContext(1L, 2L, "turn"),
@@ -150,7 +155,7 @@ class AgentToolRegistryTest {
         AgentToolRegistry registry = new AgentToolRegistry(List.of(stubTool("demo_tool", (context, args) -> {
             assertTrue(args.isEmpty());
             return Map.of("ok", true);
-        })), new AgentChatProperties());
+        })), new AgentChatProperties(), null);
 
         AgentToolRegistry.ToolExecution execution = registry.execute(
                 new AgentTurnContext(1L, 2L, "turn"),
@@ -158,6 +163,103 @@ class AgentToolRegistryTest {
         );
         assertTrue(execution.success());
         assertNull(CurrentHold.getCurrentId());
+    }
+
+    @Test
+    @DisplayName("写工具被拦截：不执行写入，落库提案并返回 PENDING_CONFIRMATION")
+    void execute_writeToolInterceptedAsProposal() {
+        AtomicReference<Boolean> executed = new AtomicReference<>(false);
+        AbstractWriteTool writeTool = new AbstractWriteTool() {
+            @Override
+            public String name() {
+                return "demo_write";
+            }
+
+            @Override
+            public String description() {
+                return "测试写工具";
+            }
+
+            @Override
+            public Map<String, Object> parameters() {
+                return Map.of("type", "object", "properties", Map.of());
+            }
+
+            @Override
+            public AgentActionDraft prepare(AgentTurnContext context, Map<String, Object> arguments) {
+                assertEquals(1L, CurrentHold.getCurrentId());
+                return new AgentActionDraft(Map.of("targetId", 12L), "给文章点赞", false);
+            }
+
+            @Override
+            public Map<String, Object> executeConfirmed(Long userId, Map<String, Object> params) {
+                executed.set(true);
+                return Map.of();
+            }
+        };
+        AgentActionService actionService = mock(AgentActionService.class);
+        Map<String, Object> proposal = new LinkedHashMap<>();
+        proposal.put("actionId", 5L);
+        proposal.put("toolName", "demo_write");
+        proposal.put("summary", "给文章点赞");
+        when(actionService.createProposal(any(), any(), any())).thenReturn(proposal);
+        AgentToolRegistry registry = new AgentToolRegistry(List.of(writeTool), new AgentChatProperties(), actionService);
+        CurrentHold.setCurrentId(66L);
+
+        AgentToolRegistry.ToolExecution execution = registry.execute(
+                new AgentTurnContext(1L, 2L, "turn-1"),
+                new LlmToolCall("c1", "demo_write", "{\"targetId\":12}")
+        );
+
+        assertTrue(execution.success());
+        assertFalse(executed.get());
+        assertTrue(execution.contentJson().contains("\"status\":\"PENDING_CONFIRMATION\""));
+        assertTrue(execution.contentJson().contains("\"actionId\":5"));
+        assertEquals(1, execution.proposals().size());
+        assertEquals(5L, execution.proposals().get(0).get("actionId"));
+    }
+
+    @Test
+    @DisplayName("写工具前置校验失败时返回错误且不落库提案")
+    void execute_writeToolValidationFailureNoProposal() {
+        AbstractWriteTool writeTool = new AbstractWriteTool() {
+            @Override
+            public String name() {
+                return "demo_write";
+            }
+
+            @Override
+            public String description() {
+                return "测试写工具";
+            }
+
+            @Override
+            public Map<String, Object> parameters() {
+                return Map.of("type", "object", "properties", Map.of());
+            }
+
+            @Override
+            public AgentActionDraft prepare(AgentTurnContext context, Map<String, Object> arguments) {
+                throw new AgentToolException("文章不存在或已删除");
+            }
+
+            @Override
+            public Map<String, Object> executeConfirmed(Long userId, Map<String, Object> params) {
+                return Map.of();
+            }
+        };
+        AgentActionService actionService = mock(AgentActionService.class);
+        AgentToolRegistry registry = new AgentToolRegistry(List.of(writeTool), new AgentChatProperties(), actionService);
+
+        AgentToolRegistry.ToolExecution execution = registry.execute(
+                new AgentTurnContext(1L, 2L, "turn"),
+                new LlmToolCall("c1", "demo_write", "{}")
+        );
+
+        assertFalse(execution.success());
+        assertTrue(execution.contentJson().contains("文章不存在或已删除"));
+        assertTrue(execution.proposals().isEmpty());
+        verify(actionService, never()).createProposal(any(), any(), any());
     }
 
     private AgentTool stubTool(String name, ToolBody body) {

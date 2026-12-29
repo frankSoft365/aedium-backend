@@ -1,10 +1,14 @@
 package com.microsoft.aediumbackend.controller;
 
+import com.microsoft.aediumbackend.agent.dto.AgentActionVO;
 import com.microsoft.aediumbackend.agent.dto.AgentChatRequest;
+import com.microsoft.aediumbackend.agent.dto.AgentConfirmActionRequest;
 import com.microsoft.aediumbackend.agent.dto.AgentConversationPageVO;
 import com.microsoft.aediumbackend.agent.dto.AgentConversationVO;
 import com.microsoft.aediumbackend.agent.dto.AgentCreateConversationRequest;
 import com.microsoft.aediumbackend.agent.dto.AgentMessageVO;
+import com.microsoft.aediumbackend.agent.entity.AgentPendingAction;
+import com.microsoft.aediumbackend.agent.service.AgentActionService;
 import com.microsoft.aediumbackend.agent.service.AgentChatService;
 import com.microsoft.aediumbackend.agent.service.AgentConversationService;
 import com.microsoft.aediumbackend.commen.ErrorCode;
@@ -33,6 +37,8 @@ public class AgentController {
     private AgentConversationService conversationService;
     @Resource
     private AgentChatService chatService;
+    @Resource
+    private AgentActionService actionService;
 
     @PostMapping("/conversations")
     public Result<AgentConversationVO> createConversation(
@@ -53,7 +59,9 @@ public class AgentController {
     @GetMapping("/conversations/{id}/messages")
     public Result<List<AgentMessageVO>> listMessages(@PathVariable("id") Long id) {
         Long userId = currentUserId();
-        return Result.success(conversationService.listMessages(userId, id));
+        List<AgentMessageVO> messages = conversationService.listMessages(userId, id);
+        actionService.fillActions(messages);
+        return Result.success(messages);
     }
 
     @DeleteMapping("/conversations/{id}")
@@ -67,6 +75,26 @@ public class AgentController {
     public SseEmitter chat(@Valid @RequestBody AgentChatRequest request) {
         Long userId = currentUserId();
         return chatService.chat(request, userId);
+    }
+
+    @PostMapping("/actions/{actionId}/confirm")
+    public Result<AgentActionVO> confirmAction(@PathVariable("actionId") Long actionId,
+                                               @RequestBody(required = false) AgentConfirmActionRequest request) {
+        Long userId = currentUserId();
+        String editContent = request == null ? null : request.getEditContent();
+        return Result.success(actionService.toVO(actionService.confirm(userId, actionId, editContent)));
+    }
+
+    @PostMapping("/actions/{actionId}/cancel")
+    public Result<AgentActionVO> cancelAction(@PathVariable("actionId") Long actionId) {
+        Long userId = currentUserId();
+        return Result.success(actionService.toVO(actionService.cancel(userId, actionId)));
+    }
+
+    @GetMapping("/actions/{actionId}")
+    public Result<AgentActionVO> getAction(@PathVariable("actionId") Long actionId) {
+        Long userId = currentUserId();
+        return Result.success(actionService.toVO(actionService.requireOwned(userId, actionId)));
     }
 
     private Long currentUserId() {

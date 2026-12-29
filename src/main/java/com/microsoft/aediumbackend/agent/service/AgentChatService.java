@@ -120,6 +120,7 @@ public class AgentChatService {
             AgentSseWriter writer = new AgentSseWriter(emitter, objectMapper);
             String turnId = UUID.randomUUID().toString();
             AgentTurnContext turnContext = new AgentTurnContext(userId, conversation.getId(), turnId);
+            turnContext.setAssistantMessageId(prepared.assistantMessage().getId());
             task = new AgentTurnTask(
                     turnId,
                     conversation.getId(),
@@ -309,6 +310,13 @@ public class AgentChatService {
                     toolCallsUsed++;
                     AgentToolRegistry.ToolExecution execution = toolRegistry.execute(task.turnContext, call);
                     messages.add(LlmMessage.tool(call.id(), wrapToolResult(execution.contentJson())));
+                    for (Map<String, Object> proposal : execution.proposals()) {
+                        task.writer.send("action_proposal", proposal);
+                        Object actionId = proposal.get("actionId");
+                        if (actionId instanceof Number number) {
+                            task.actionIds.add(number.longValue());
+                        }
+                    }
                 }
                 if (limitHitInThisStep || toolLimitReached) {
                     toolsEnabled = false;
@@ -396,6 +404,9 @@ public class AgentChatService {
         Map<String, Object> extra = new LinkedHashMap<>();
         extra.put("finishReason", finishReason);
         extra.put("citations", task.turnContext.getCitations());
+        if (!task.actionIds.isEmpty()) {
+            extra.put("actionIds", task.actionIds);
+        }
         try {
             conversationService.updateAssistantMessage(task.assistantMessageId, content, extra);
         } catch (Exception e) {
@@ -447,6 +458,7 @@ public class AgentChatService {
         private final AgentSseWriter writer;
         private final AgentTurnContext turnContext;
         private final StringBuffer content = new StringBuffer();
+        private final List<Long> actionIds = new ArrayList<>();
         private final AtomicBoolean cleanupDone = new AtomicBoolean(false);
         private volatile String finishReason = "error";
         private volatile String failureMessage;
