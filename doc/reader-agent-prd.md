@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 |------|------|
-| 文档版本 | v0.1（草案，待评审） |
+| 文档版本 | v0.2（草案，待评审） |
 | 日期 | 2026-12-29 |
 | 所属项目 | aedium-backend（文章分享社区后端） |
 | Agent 名称 | Aedium 读者助手（代号 Reader Agent） |
@@ -163,7 +163,7 @@ aedium-backend 是文章分享社区的后端服务：Spring Boot 3.5.14、Java 
 aedium-backend ── /agent/** 新模块
         │
         ├── Agent Orchestrator（系统提示 + 工具调用循环，最多 6 步/8 次工具）
-        │        ├── LLM Provider（OpenAI 兼容 Chat Completions，流式 + tool calling）
+        │        ├── LLM Provider（智谱 GLM，OpenAI 兼容 Chat Completions，流式 + tool calling）
         │        ├── Tool Registry（读工具 / 写工具提案）
         │        ├── Context Builder（会话历史、引用、工具结果裁剪）
         │        └── Action Service（待确认动作：创建/确认/取消/过期/幂等/审计）
@@ -189,9 +189,11 @@ aedium-backend ── /agent/** 新模块
 
 ### 5.4 模型接入
 
-- 通过可配置的 OpenAI 兼容接口接入（`baseUrl`、`apiKey`、`model`、超时等配置项，密钥只从环境变量/部署配置注入，不入库、不入仓库）。
-- 必须具备：流式输出、工具调用（function/tool calling）、系统提示词。
-- 具体供应商、模型与预算见「待确认问题」。
+- **供应商已定：智谱开放平台 GLM**，通过其 OpenAI 兼容接口接入：`baseUrl = https://open.bigmodel.cn/api/paas/v4`（Chat Completions：`/chat/completions`）。
+- **当前模型选型：`glm-4-flash`，thinking 关闭**（`AGENT_LLM_MODEL` 可配置，官方免费快照 `glm-4-flash-250414` 可替换）。GLM-4-Flash 支持流式输出与 Function Calling，不支持 thinking 参数；关闭 thinking 时请求体不发送 `thinking` 字段（仅当切换到支持 thinking 的模型并显式开启 `AGENT_LLM_THINKING_ENABLED=true` 时才发送 `thinking: {"type":"enabled"}`）。
+- 配置项全部可配：`AGENT_LLM_BASE_URL`、`AGENT_LLM_API_KEY`、`AGENT_LLM_MODEL`、`AGENT_LLM_THINKING_ENABLED`、超时、`maxTokens`、`temperature`；API Key 只从环境变量/部署配置注入，不入库、不入仓库。
+- 必须具备：流式输出、工具调用（function/tool calling）、系统提示词；协议保持 OpenAI 兼容，后续可配置化替换供应商/模型。
+- 预算上限与数据合规见「待确认问题」Q1。
 
 ### 5.5 上下文与记忆
 
@@ -537,7 +539,7 @@ aedium-backend ── /agent/** 新模块
 
 | 阶段 | 内容 | 出口标准 |
 |------|------|----------|
-| M0 前置依赖 | ES 索引补齐（增量同步、is_delete 过滤、补充字段、启动同步开关）；LLM 接入配置与连通性验证 | AC-18 通过；LLM 流式 + tool calling 可跑通 |
+| M0 前置依赖 | ES 索引补齐（已完成：增量同步、is_delete 过滤、字段补齐、启动同步开关、`/search/article`）；LLM 接入（已完成：`glm-4-flash`、thinking 关闭、`LlmClient`/`ZhipuGlmClient`、`agent.llm` 配置、`V1.1.1` 建表脚本、真实流式 + tool calling 连通性冒烟通过） | AC-18 通过；LLM 流式 + tool calling 可跑通 |
 | M1 只读 MVP | 会话管理、SSE 对话、系统提示词、读工具（搜索/详情/评论/状态/收藏夹/用户）、引用 | AC-01~AC-05 通过 |
 | M2 写操作闭环 | 待确认动作表与状态机、confirm/cancel 接口、写工具（点赞/收藏/关注/评论/转发） | AC-06~AC-14、AC-17 通过 |
 | M3 增强 | 推荐（P1）、通知/阅读历史工具、上下文裁剪优化、前端卡片联调 | 推荐与 P1 工具验收通过 |
@@ -549,8 +551,8 @@ aedium-backend ── /agent/** 新模块
 
 ### 14.1 主要风险
 
-1. **ES 搜索是未提交的半成品**：无增量同步、无删除过滤、字段不全、启动全量同步无开关（`ArticleSyncService`）。它是搜索与推荐的前提，必须先补齐。
-2. **LLM 成本与数据合规**：对话与文章正文会发送给第三方模型；预算、供应商与数据出境/隐私政策未定。
+1. **ES 搜索前置依赖（已解决）**：原 `ArticleSyncService` 半成品已在 ES 搜索改造中补齐（增量同步、is_delete 过滤、字段补齐、启动全量同步开关、检索接口），不再阻塞 Agent 开发。
+2. **LLM 成本与数据合规**：供应商已定为智谱 GLM、当前模型 `glm-4-flash`（thinking 关闭）；对话与文章正文会发送给智谱开放平台；预算上限与数据合规/隐私政策仍待确认。
 3. **确认流程被绕过**：必须保证写操作只能经 confirm 接口执行，模型输出不可信；需要代码评审与 AC-12/AC-17 双重验证。
 4. **幻觉与错引**：依赖提示词 + 后端引用校验，仍需评测集回归。
 5. **配置中的明文凭据**：`application.yml` 目前含明文第三方凭据（ES、frank-api、OSS）；Agent 新增配置必须走环境变量，存量凭据建议单独立项整改。
@@ -559,7 +561,7 @@ aedium-backend ── /agent/** 新模块
 
 | 编号 | 问题 | 建议默认方案 |
 |------|------|--------------|
-| Q1 | LLM 供应商、模型、预算上限、是否允许文章正文发送给第三方 | 选一家 OpenAI 兼容供应商，配置化可替换；预算按轮限额 |
+| Q1 | 智谱 GLM 的预算上限、是否允许文章正文发送给智谱开放平台 | 模型已定为 `glm-4-flash`（thinking 关闭，可配置替换）；供应商为智谱 GLM（OpenAI 兼容接口）；预算按轮限额，具体额度与数据合规待确认 |
 | Q2 | 是否允许未登录用户只读问答 | 本期不允许，仅登录用户 |
 | Q3 | 推荐（P1）是否纳入本期第一版上线 | 放到 M3，不阻塞 MVP |
 | Q4 | 会话与动作审计数据的保留期限 | 会话软删可保留 30 天；审计 ≥90 天 |

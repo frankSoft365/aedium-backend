@@ -59,3 +59,14 @@ cache:
 search:
   sync:
     full-on-startup: ${ES_FULL_SYNC_ON_STARTUP:false}
+# Agent LLM 配置（智谱 GLM，OpenAI 兼容接口）
+agent:
+  llm:
+    base-url: ${AGENT_LLM_BASE_URL:https://open.bigmodel.cn/api/paas/v4}
+    api-key: ${AGENT_LLM_API_KEY:}
+    model: ${AGENT_LLM_MODEL:glm-4-flash}
+    thinking-enabled: ${AGENT_LLM_THINKING_ENABLED:false}
+    connect-timeout-ms: ${AGENT_LLM_CONNECT_TIMEOUT_MS:5000}
+    request-timeout-ms: ${AGENT_LLM_REQUEST_TIMEOUT_MS:60000}
+    max-tokens: ${AGENT_LLM_MAX_TOKENS:2048}
+    temperature: ${AGENT_LLM_TEMPERATURE:0.7}
