@@ -312,7 +312,7 @@ class AgentChatServiceTest {
     }
 
     @Test
-    @DisplayName("达到最大模型步数时停止调用工具并说明未完成")
+    @DisplayName("达到最大模型步数时停用工具强制总结并说明未完成")
     void chat_maxStepsStopsToolExecution() throws Exception {
         properties.setMaxModelSteps(1);
         stubTurnBasics(List.of());
@@ -320,14 +320,51 @@ class AgentChatServiceTest {
                 new LlmTool("search_articles", "搜索文章", Map.of("type", "object"))
         ));
         llmClient.enqueue(Step.response(List.of(), new LlmChatResponse(
-                "", List.of(new LlmToolCall("c1", "search_articles", "{}")), "tool_calls", null)));
+                "让我再搜：", List.of(new LlmToolCall("c1", "search_articles", "{}")), "tool_calls", null)));
+        llmClient.enqueue(Step.response(List.of("未找到相关文章"), new LlmChatResponse(
+                "未找到相关文章", List.of(), "stop", null)));
 
         String body = performChatAndRead("{\"conversationId\":10,\"message\":\"查一下\"}");
 
         verify(toolRegistry, never()).execute(any(), any());
+        assertEquals(2, llmClient.requests.size());
+        LlmChatRequest summaryRequest = llmClient.requests.get(1);
+        assertTrue(summaryRequest.tools().isEmpty());
+        List<LlmMessage> summaryMessages = summaryRequest.messages();
+        assertEquals("assistant", summaryMessages.get(summaryMessages.size() - 2).role());
+        assertEquals("让我再搜：", summaryMessages.get(summaryMessages.size() - 2).content());
+        assertEquals("user", summaryMessages.get(summaryMessages.size() - 1).role());
+        assertTrue(summaryMessages.get(summaryMessages.size() - 1).content().contains("工具已停用"));
+        assertTrue(body.contains("未找到相关文章"));
         assertTrue(body.contains("已达到最大处理步数"));
         assertTrue(body.contains("\"finishReason\":\"max_steps\""));
         assertTrue(body.contains("event:done"));
+        assertFalse(body.contains("event:error"));
+        assertPersisted("让我再搜：未找到相关文章\n\n（已达到最大处理步数，部分查询未完成，请尝试缩小问题范围或继续追问。）",
+                "max_steps", 0);
+    }
+
+    @Test
+    @DisplayName("步数耗尽后强制总结调用失败时仍以 max_steps 收尾并附提示")
+    void chat_maxStepsForcedSummaryFailureDegrades() throws Exception {
+        properties.setMaxModelSteps(1);
+        stubTurnBasics(List.of());
+        when(toolRegistry.llmTools()).thenReturn(List.of(
+                new LlmTool("search_articles", "搜索文章", Map.of("type", "object"))
+        ));
+        llmClient.enqueue(Step.response(List.of(), new LlmChatResponse(
+                "", List.of(new LlmToolCall("c1", "search_articles", "{}")), "tool_calls", null)));
+        llmClient.enqueue(Step.error(new AgentLlmException("summary down")));
+
+        String body = performChatAndRead("{\"conversationId\":10,\"message\":\"查一下\"}");
+
+        verify(toolRegistry, never()).execute(any(), any());
+        assertEquals(2, llmClient.requests.size());
+        assertTrue(llmClient.requests.get(1).tools().isEmpty());
+        assertTrue(body.contains("已达到最大处理步数"));
+        assertTrue(body.contains("\"finishReason\":\"max_steps\""));
+        assertTrue(body.contains("event:done"));
+        assertFalse(body.contains("event:error"));
     }
 
     @Test

@@ -185,6 +185,10 @@ public class AgentConversationService {
                 history.add(LlmMessage.user(row.getContent()));
             } else if (ROLE_ASSISTANT.equals(row.getRole())) {
                 String content = row.getContent();
+                List<AgentCitation> citations = parseCitations(row.getExtra());
+                if (!citations.isEmpty()) {
+                    content += citationNote(citations);
+                }
                 List<AgentPendingAction> actions = actionsByMessage.get(row.getId());
                 if (actions != null && !actions.isEmpty()) {
                     content += actionOutcomeNote(actions);
@@ -229,6 +233,40 @@ public class AgentConversationService {
         }
         note.append("。以上为历史结局，本轮如需新操作必须重新调用写工具。");
         return note.toString();
+    }
+
+    private String citationNote(List<AgentCitation> citations) {
+        StringBuilder note = new StringBuilder("\n[系统注记] 该轮引用文章（后续轮次可直接使用这些 articleId）：");
+        boolean first = true;
+        for (AgentCitation citation : citations) {
+            if (citation.getArticleId() == null) {
+                continue;
+            }
+            if (!first) {
+                note.append("；");
+            }
+            first = false;
+            note.append("articleId=").append(citation.getArticleId())
+                    .append("《").append(citation.getTitle() == null ? "" : citation.getTitle()).append("》");
+        }
+        note.append("。");
+        return note.toString();
+    }
+
+    private List<AgentCitation> parseCitations(Map<String, Object> extra) {
+        if (extra == null || extra.get("citations") == null) {
+            return List.of();
+        }
+        try {
+            List<AgentCitation> parsed = objectMapper.convertValue(
+                    extra.get("citations"),
+                    new TypeReference<List<AgentCitation>>() {
+                    }
+            );
+            return parsed == null ? List.of() : parsed;
+        } catch (IllegalArgumentException ignored) {
+            return List.of();
+        }
     }
 
     private String actionStatusText(String status) {
@@ -347,22 +385,7 @@ public class AgentConversationService {
     }
 
     private AgentMessageVO toMessageVO(AgentMessage message) {
-        List<AgentCitation> citations = List.of();
-        Map<String, Object> extra = message.getExtra();
-        if (extra != null && extra.get("citations") != null) {
-            try {
-                List<AgentCitation> parsed = objectMapper.convertValue(
-                        extra.get("citations"),
-                        new TypeReference<List<AgentCitation>>() {
-                        }
-                );
-                if (parsed != null) {
-                    citations = parsed;
-                }
-            } catch (IllegalArgumentException ignored) {
-                citations = List.of();
-            }
-        }
+        List<AgentCitation> citations = parseCitations(message.getExtra());
         return new AgentMessageVO(
                 message.getId(),
                 message.getConversationId(),
