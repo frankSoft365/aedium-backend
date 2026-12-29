@@ -65,6 +65,8 @@ public class AgentChatService {
     private final ObjectMapper objectMapper;
     private final ThreadPoolTaskExecutor agentTaskExecutor;
     private final ScheduledExecutorService agentTimeoutScheduler;
+    private final AgentRateLimiter rateLimiter;
+    private final AgentMetrics metrics;
 
     public AgentChatService(AgentConversationService conversationService,
                             LlmClient llmClient,
@@ -74,7 +76,9 @@ public class AgentChatService {
                             StringRedisTemplate redisTemplate,
                             ObjectMapper objectMapper,
                             @Qualifier("agentTaskExecutor") ThreadPoolTaskExecutor agentTaskExecutor,
-                            @Qualifier("agentTimeoutScheduler") ScheduledExecutorService agentTimeoutScheduler) {
+                            @Qualifier("agentTimeoutScheduler") ScheduledExecutorService agentTimeoutScheduler,
+                            AgentRateLimiter rateLimiter,
+                            AgentMetrics metrics) {
         this.conversationService = conversationService;
         this.llmClient = llmClient;
         this.toolRegistry = toolRegistry;
@@ -84,6 +88,8 @@ public class AgentChatService {
         this.objectMapper = objectMapper;
         this.agentTaskExecutor = agentTaskExecutor;
         this.agentTimeoutScheduler = agentTimeoutScheduler;
+        this.rateLimiter = rateLimiter;
+        this.metrics = metrics;
     }
 
     public SseEmitter chat(AgentChatRequest request, Long userId) {
@@ -93,6 +99,12 @@ public class AgentChatService {
         String message = request == null ? null : request.getMessage();
         if (message == null || message.isBlank() || message.length() > 2000) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "消息长度需在1到2000字之间");
+        }
+        try {
+            rateLimiter.checkTurn(userId);
+        } catch (BusinessException e) {
+            metrics.recordRejected("rate_limit");
+            throw e;
         }
 
         AgentConversation conversation = null;
@@ -105,6 +117,7 @@ public class AgentChatService {
             lockKey = TURN_LOCK_PREFIX + conversation.getId();
             lockToken = UUID.randomUUID().toString();
             if (!tryAcquireLock(lockKey, lockToken)) {
+                metrics.recordRejected("busy");
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "对话进行中，请等待当前回复完成");
             }
 
@@ -226,12 +239,16 @@ public class AgentChatService {
                         if (delta == null || delta.isEmpty() || task.isTimedOut()) {
                             return;
                         }
+                        if (task.markFirstToken()) {
+                            metrics.recordFirstToken(System.currentTimeMillis() - task.createdAtMillis);
+                        }
                         task.appendContent(delta);
                         stepStreamed.append(delta);
                         task.writer.send("delta", Map.of("text", delta));
                     });
                 } catch (RuntimeException e) {
                     long durationMs = System.currentTimeMillis() - llmStart;
+                    metrics.recordLlmCall(task.isTimedOut() ? "timeout" : "error", durationMs);
                     if (task.isTimedOut()) {
                         log.info("agent llm interrupted by timeout: conversationId={}, turnId={}, step={}, durationMs={}",
                                 task.conversationId, task.turnId, step, durationMs);
@@ -249,6 +266,7 @@ public class AgentChatService {
                 }
 
                 long llmDurationMs = System.currentTimeMillis() - llmStart;
+                metrics.recordLlmCall(response == null ? "error" : "success", llmDurationMs);
                 LlmUsage usage = response == null ? null : response.usage();
                 log.info("agent llm step: conversationId={}, turnId={}, step={}, durationMs={}, finishReason={}, promptTokens={}, completionTokens={}, totalTokens={}",
                         task.conversationId,
@@ -271,6 +289,9 @@ public class AgentChatService {
 
                 String stepText = response.content() == null ? "" : response.content();
                 if (stepStreamed.length() == 0 && !stepText.isEmpty()) {
+                    if (task.markFirstToken()) {
+                        metrics.recordFirstToken(System.currentTimeMillis() - task.createdAtMillis);
+                    }
                     task.appendContent(stepText);
                     task.writer.send("delta", Map.of("text", stepText));
                 }
@@ -309,6 +330,7 @@ public class AgentChatService {
                     }
                     toolCallsUsed++;
                     AgentToolRegistry.ToolExecution execution = toolRegistry.execute(task.turnContext, call);
+                    metrics.recordToolCall(execution.toolName(), execution.success());
                     messages.add(LlmMessage.tool(call.id(), wrapToolResult(execution.contentJson())));
                     for (Map<String, Object> proposal : execution.proposals()) {
                         task.writer.send("action_proposal", proposal);
@@ -392,6 +414,7 @@ public class AgentChatService {
         }
         task.cancelTimeout();
         String finishReason = task.finishReason == null ? "error" : task.finishReason;
+        metrics.recordTurn(finishReason);
         String content = task.getContent();
         if (content.isBlank()) {
             if ("timeout".equals(finishReason)) {
@@ -460,6 +483,8 @@ public class AgentChatService {
         private final StringBuffer content = new StringBuffer();
         private final List<Long> actionIds = new ArrayList<>();
         private final AtomicBoolean cleanupDone = new AtomicBoolean(false);
+        private final AtomicBoolean firstTokenRecorded = new AtomicBoolean(false);
+        private final long createdAtMillis = System.currentTimeMillis();
         private volatile String finishReason = "error";
         private volatile String failureMessage;
         private volatile ScheduledFuture<?> timeoutFuture;
@@ -523,6 +548,10 @@ public class AgentChatService {
             finishReason = reason;
             cancelTimeout();
             return true;
+        }
+
+        private boolean markFirstToken() {
+            return firstTokenRecorded.compareAndSet(false, true);
         }
 
         private void appendContent(String delta) {

@@ -114,7 +114,9 @@ class AgentChatServiceTest {
                 redisTemplate,
                 new ObjectMapper(),
                 executor,
-                scheduler
+                scheduler,
+                org.mockito.Mockito.mock(AgentRateLimiter.class),
+                new AgentMetrics(new io.micrometer.core.instrument.simple.SimpleMeterRegistry())
         );
         AgentController controller = new AgentController();
         ReflectionTestUtils.setField(controller, "conversationService", conversationService);

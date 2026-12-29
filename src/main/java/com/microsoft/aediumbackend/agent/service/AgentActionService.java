@@ -35,12 +35,15 @@ public class AgentActionService {
     private final AgentPendingActionMapper actionMapper;
     private final Map<String, AbstractWriteTool> writeTools;
     private final AgentChatProperties chatProperties;
+    private final AgentMetrics metrics;
 
     public AgentActionService(AgentPendingActionMapper actionMapper,
                               List<AgentTool> tools,
-                              AgentChatProperties chatProperties) {
+                              AgentChatProperties chatProperties,
+                              AgentMetrics metrics) {
         this.actionMapper = actionMapper;
         this.chatProperties = chatProperties;
+        this.metrics = metrics;
         this.writeTools = new LinkedHashMap<>();
         if (tools != null) {
             for (AgentTool tool : tools) {
@@ -73,6 +76,7 @@ public class AgentActionService {
         action.setStatus(AgentPendingAction.STATUS_PENDING);
         action.setExpireTime(expireTime);
         actionMapper.insert(action);
+        metrics.recordActionProposed(tool.name());
 
         log.info("agent action proposed: conversationId={}, actionId={}, toolName={}, userId={}",
                 context.getConversationId(), action.getId(), tool.name(), context.getUserId());
@@ -110,7 +114,7 @@ public class AgentActionService {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "该操作不支持修改内容");
         }
         if (action.getExpireTime() != null && action.getExpireTime().isBefore(LocalDateTime.now())) {
-            markExpired(action.getId());
+            markExpired(action);
             throw new BusinessException(ErrorCode.PARAM_ERROR, "操作已过期，请重新发起");
         }
 
@@ -134,6 +138,7 @@ public class AgentActionService {
         try {
             Map<String, Object> result = tool.executeConfirmed(userId, execParams);
             markExecuted(action.getId(), execParams, result);
+            metrics.recordActionTransition(action.getToolName(), AgentPendingAction.STATUS_EXECUTED);
             log.info("agent action executed: actionId={}, toolName={}, userId={}",
                     actionId, action.getToolName(), userId);
         } catch (BusinessException e) {
@@ -171,6 +176,7 @@ public class AgentActionService {
             return latest == null ? action : latest;
         }
         action.setStatus(AgentPendingAction.STATUS_CANCELLED);
+        metrics.recordActionTransition(action.getToolName(), AgentPendingAction.STATUS_CANCELLED);
         return action;
     }
 
@@ -236,12 +242,14 @@ public class AgentActionService {
         return actionMapper.update(null, wrapper) > 0;
     }
 
-    private void markExpired(Long actionId) {
+    private void markExpired(AgentPendingAction action) {
         LambdaUpdateWrapper<AgentPendingAction> wrapper = new LambdaUpdateWrapper<>();
-        wrapper.eq(AgentPendingAction::getId, actionId)
+        wrapper.eq(AgentPendingAction::getId, action.getId())
                 .eq(AgentPendingAction::getStatus, AgentPendingAction.STATUS_PENDING)
                 .set(AgentPendingAction::getStatus, AgentPendingAction.STATUS_EXPIRED);
-        actionMapper.update(null, wrapper);
+        if (actionMapper.update(null, wrapper) > 0) {
+            metrics.recordActionTransition(action.getToolName(), AgentPendingAction.STATUS_EXPIRED);
+        }
     }
 
     private void markExecuted(Long actionId, Map<String, Object> executedParams, Map<String, Object> result) {
@@ -264,6 +272,7 @@ public class AgentActionService {
         actionMapper.updateById(update);
         action.setStatus(AgentPendingAction.STATUS_FAILED);
         action.setErrorMessage(update.getErrorMessage());
+        metrics.recordActionTransition(action.getToolName(), AgentPendingAction.STATUS_FAILED);
     }
 
     private String statusText(String status) {

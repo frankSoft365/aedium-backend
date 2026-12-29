@@ -77,3 +77,16 @@ agent:
     max-tool-calls: ${AGENT_CHAT_MAX_TOOL_CALLS:8}
     turn-timeout-ms: ${AGENT_CHAT_TURN_TIMEOUT_MS:60000}
     action-expire-minutes: ${AGENT_CHAT_ACTION_EXPIRE_MINUTES:10}
+    rate-limit-per-minute: ${AGENT_CHAT_RATE_LIMIT_PER_MINUTE:10}
+    rate-limit-per-day: ${AGENT_CHAT_RATE_LIMIT_PER_DAY:200}
+    audit-retention-days: ${AGENT_CHAT_AUDIT_RETENTION_DAYS:90}
+    deleted-conversation-retention-days: ${AGENT_CHAT_DELETED_CONVERSATION_RETENTION_DAYS:30}
+
+management:
+  server:
+    port: ${AGENT_MANAGEMENT_PORT:8071}
+    address: 127.0.0.1
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics

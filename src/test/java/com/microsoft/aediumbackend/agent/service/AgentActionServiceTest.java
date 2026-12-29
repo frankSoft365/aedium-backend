@@ -60,7 +60,8 @@ class AgentActionServiceTest {
     void setUp() {
         properties = new AgentChatProperties();
         writeTool = new RecordingWriteTool();
-        service = new AgentActionService(actionMapper, List.of(writeTool), properties);
+        service = new AgentActionService(actionMapper, List.of(writeTool), properties,
+                new AgentMetrics(new io.micrometer.core.instrument.simple.SimpleMeterRegistry()));
     }
 
     @Test

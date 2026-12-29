@@ -14,4 +14,8 @@ public class AgentChatProperties {
     private int maxToolCalls = 8;
     private long turnTimeoutMs = 60000;
     private int actionExpireMinutes = 10;
+    private int rateLimitPerMinute = 10;
+    private int rateLimitPerDay = 200;
+    private int auditRetentionDays = 90;
+    private int deletedConversationRetentionDays = 30;
 }
