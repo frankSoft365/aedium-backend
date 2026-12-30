@@ -2,6 +2,8 @@ package com.microsoft.aediumbackend.agent.tool.impl;
 
 import com.microsoft.aediumbackend.agent.context.AgentTurnContext;
 import com.microsoft.aediumbackend.agent.dto.AgentCitation;
+import com.microsoft.aediumbackend.agent.dto.AgentUserProfileRow;
+import com.microsoft.aediumbackend.agent.mapper.AgentUserMapper;
 import com.microsoft.aediumbackend.agent.tool.AgentCursorCodec;
 import com.microsoft.aediumbackend.agent.tool.AgentToolException;
 import com.microsoft.aediumbackend.agent.tool.model.AgentArticleSummary;
@@ -13,6 +15,7 @@ import com.microsoft.aediumbackend.exception.BusinessException;
 import com.microsoft.aediumbackend.model.dto.activity.response.Creator;
 import com.microsoft.aediumbackend.model.dto.activity.response.PreviewContent;
 import com.microsoft.aediumbackend.model.dto.article.request.HomeArticleListRequest;
+import com.microsoft.aediumbackend.model.dto.article.request.UserArticleListRequest;
 import com.microsoft.aediumbackend.model.dto.article.response.ArticleDetail;
 import com.microsoft.aediumbackend.model.dto.article.response.ArticlePreview;
 import com.microsoft.aediumbackend.model.dto.comment.response.CommentThreadDTO;
@@ -47,6 +50,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -62,6 +66,8 @@ class AgentArticleToolsTest {
     private CommentService commentService;
     @Mock
     private CollectionListService collectionListService;
+    @Mock
+    private AgentUserMapper agentUserMapper;
 
     private final AgentTurnContext context = new AgentTurnContext(1L, 2L, "turn-1");
 
@@ -242,6 +248,54 @@ class AgentArticleToolsTest {
         verify(articleService, org.mockito.Mockito.times(2)).getPublicHomeArticleList(captor.capture());
         assertEquals(LocalDateTime.of(2026, 12, 2, 8, 0), captor.getValue().getLastCreatedAt());
         assertEquals(7L, captor.getValue().getLastId());
+    }
+
+    @Test
+    @DisplayName("用户文章列表返回总数、过滤无效预览并登记引用与用户注记")
+    void listUserArticles_returnsTotalCitationsAndCursor() {
+        AgentUserProfileRow row = new AgentUserProfileRow();
+        row.setId(21L);
+        row.setUsername("lawyerxie");
+        when(agentUserMapper.findPublicProfile(21L)).thenReturn(row);
+        when(articleService.count(any())).thenReturn(15L);
+        when(articleService.getUserArticleList(any())).thenReturn(
+                new CursorPage<>(List.of(preview(7L, "灿烂的向日葵"), ArticlePreview.getDeletedUnavailableArticlePreview(8L)),
+                        true, LocalDateTime.of(2026, 11, 10, 8, 0), 7L));
+
+        ListUserArticlesTool tool = new ListUserArticlesTool(articleService, agentUserMapper);
+        Map<String, Object> result = castMap(tool.execute(context, Map.of("userId", 21L, "size", 5)));
+        ArgumentCaptor<UserArticleListRequest> captor = ArgumentCaptor.forClass(UserArticleListRequest.class);
+        verify(articleService).getUserArticleList(captor.capture());
+        assertEquals(21L, captor.getValue().getUserId());
+        assertEquals(5, captor.getValue().getSize());
+        assertEquals(15L, result.get("total"));
+        assertEquals("lawyerxie", result.get("username"));
+        @SuppressWarnings("unchecked")
+        List<AgentArticleSummary> items = (List<AgentArticleSummary>) result.get("items");
+        assertEquals(1, items.size());
+        assertEquals(7L, items.get(0).articleId());
+        assertEquals(true, result.get("hasMore"));
+        assertEquals("2026-11-10T08:00:00|7", result.get("nextCursor"));
+        assertEquals(1, context.getCitations().size());
+        assertEquals(1, context.getUserRefs().size());
+        assertEquals("lawyerxie", context.getUserRefs().get(0).getUsername());
+
+        String cursor = AgentCursorCodec.encode(LocalDateTime.of(2026, 11, 10, 8, 0), 7L);
+        tool.execute(context, Map.of("userId", 21L, "cursor", cursor, "size", 5));
+        verify(articleService, org.mockito.Mockito.times(2)).getUserArticleList(captor.capture());
+        assertEquals(LocalDateTime.of(2026, 11, 10, 8, 0), captor.getValue().getLastCreatedAt());
+        assertEquals(7L, captor.getValue().getLastId());
+    }
+
+    @Test
+    @DisplayName("用户文章列表对不存在用户报错且不查文章")
+    void listUserArticles_unknownUserThrows() {
+        when(agentUserMapper.findPublicProfile(404L)).thenReturn(null);
+        ListUserArticlesTool tool = new ListUserArticlesTool(articleService, agentUserMapper);
+        AgentToolException exception = assertThrows(AgentToolException.class,
+                () -> tool.execute(context, Map.of("userId", 404L)));
+        assertTrue(exception.getMessage().contains("用户不存在"));
+        verify(articleService, never()).getUserArticleList(any());
     }
 
     @Test
