@@ -188,7 +188,7 @@ class AgentToolRegistryTest {
             @Override
             public AgentActionDraft prepare(AgentTurnContext context, Map<String, Object> arguments) {
                 assertEquals(1L, CurrentHold.getCurrentId());
-                return new AgentActionDraft(Map.of("targetId", 12L), "给文章点赞", false);
+                return new AgentActionDraft(Map.of("targetId", 12L), "给文章收藏", false);
             }
 
             @Override
@@ -201,7 +201,7 @@ class AgentToolRegistryTest {
         Map<String, Object> proposal = new LinkedHashMap<>();
         proposal.put("actionId", 5L);
         proposal.put("toolName", "demo_write");
-        proposal.put("summary", "给文章点赞");
+        proposal.put("summary", "给文章收藏");
         when(actionService.createProposal(any(), any(), any())).thenReturn(proposal);
         AgentToolRegistry registry = new AgentToolRegistry(List.of(writeTool), new AgentChatProperties(), actionService);
         CurrentHold.setCurrentId(66L);

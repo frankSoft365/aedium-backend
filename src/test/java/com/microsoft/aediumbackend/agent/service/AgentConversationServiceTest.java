@@ -267,12 +267,12 @@ class AgentConversationServiceTest {
     @DisplayName("加载历史：有提案的助手消息追加结局注记，无提案消息保持原样")
     void loadRecentHistory_appendsActionOutcomeNote() {
         AgentMessage m2 = message(2L, "ASSISTANT", "已生成待确认操作");
-        AgentMessage m1 = message(1L, "USER", "点赞");
+        AgentMessage m1 = message(1L, "USER", "关注");
         when(messageMapper.selectList(any())).thenReturn(new ArrayList<>(List.of(m2, m1)));
         AgentPendingAction executed = new AgentPendingAction();
         executed.setId(7L);
         executed.setMessageId(2L);
-        executed.setToolName("like_target");
+        executed.setToolName("follow_user");
         executed.setStatus(AgentPendingAction.STATUS_EXECUTED);
         AgentPendingAction cancelled = new AgentPendingAction();
         cancelled.setId(8L);
@@ -283,10 +283,10 @@ class AgentConversationServiceTest {
 
         List<LlmMessage> history = service.loadRecentHistory(5L, 20);
 
-        assertEquals("点赞", history.get(0).content());
+        assertEquals("关注", history.get(0).content());
         String content = history.get(1).content();
         assertTrue(content.startsWith("已生成待确认操作"));
-        assertTrue(content.contains("#7 like_target=已确认执行"));
+        assertTrue(content.contains("#7 follow_user=已确认执行"));
         assertTrue(content.contains("#8 create_comment=用户已取消"));
         assertTrue(content.contains("本轮如需新操作必须重新调用写工具"));
     }
@@ -324,7 +324,7 @@ class AgentConversationServiceTest {
         AgentPendingAction executed = new AgentPendingAction();
         executed.setId(7L);
         executed.setMessageId(2L);
-        executed.setToolName("like_target");
+        executed.setToolName("follow_user");
         executed.setStatus(AgentPendingAction.STATUS_EXECUTED);
         when(actionMapper.selectList(any())).thenReturn(List.of(executed));
 
@@ -336,7 +336,7 @@ class AgentConversationServiceTest {
         assertTrue(content.contains("[系统注记] 该轮引用文章"));
         assertTrue(content.contains("articleId=2076544116520132609《测试封面图》"));
         assertTrue(content.contains("articleId=12《设计文章》"));
-        assertTrue(content.contains("#7 like_target=已确认执行"));
+        assertTrue(content.contains("#7 follow_user=已确认执行"));
         assertTrue(content.indexOf("该轮引用文章") < content.indexOf("该轮提案后续结局"));
     }
 

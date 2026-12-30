@@ -7,8 +7,6 @@ import com.microsoft.aediumbackend.agent.tool.AgentActionDraft;
 import com.microsoft.aediumbackend.agent.tool.AgentToolException;
 import com.microsoft.aediumbackend.model.dto.activity.response.Creator;
 import com.microsoft.aediumbackend.model.dto.article.response.ArticlePreview;
-import com.microsoft.aediumbackend.model.dto.like.LikeActionRequest;
-import com.microsoft.aediumbackend.model.dto.like.LikeBatchStatusResult;
 import com.microsoft.aediumbackend.model.dto.repost.request.RepostRequest;
 import com.microsoft.aediumbackend.model.dto.repost.response.RepostState;
 import com.microsoft.aediumbackend.model.entity.Comment;
@@ -17,7 +15,6 @@ import com.microsoft.aediumbackend.service.ArticleService;
 import com.microsoft.aediumbackend.service.CollectionListService;
 import com.microsoft.aediumbackend.service.CommentService;
 import com.microsoft.aediumbackend.service.UserFollowService;
-import com.microsoft.aediumbackend.service.UserLikeService;
 import com.microsoft.aediumbackend.service.repost.RepostService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -31,13 +28,10 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -51,8 +45,6 @@ class AgentWriteToolsTest {
     @Mock
     private CommentService commentService;
     @Mock
-    private UserLikeService userLikeService;
-    @Mock
     private CollectionListService collectionListService;
     @Mock
     private UserFollowService userFollowService;
@@ -63,8 +55,6 @@ class AgentWriteToolsTest {
 
     private final AgentTurnContext context = new AgentTurnContext(1L, 2L, "turn-1");
 
-    private LikeTargetWriteTool likeTool;
-    private UnlikeTargetWriteTool unlikeTool;
     private CollectArticleWriteTool collectTool;
     private UncollectArticleWriteTool uncollectTool;
     private FollowUserWriteTool followTool;
@@ -75,8 +65,6 @@ class AgentWriteToolsTest {
 
     @BeforeEach
     void setUp() {
-        likeTool = new LikeTargetWriteTool(userLikeService, articleService, commentService);
-        unlikeTool = new UnlikeTargetWriteTool(userLikeService, articleService, commentService);
         collectTool = new CollectArticleWriteTool(collectionListService, articleService);
         uncollectTool = new UncollectArticleWriteTool(collectionListService, articleService);
         followTool = new FollowUserWriteTool(userFollowService, agentUserMapper);
@@ -84,69 +72,6 @@ class AgentWriteToolsTest {
         commentTool = new CreateCommentWriteTool(commentService, articleService);
         repostTool = new RepostArticleWriteTool(repostService, articleService);
         deleteRepostTool = new DeleteRepostWriteTool(repostService, articleService);
-    }
-
-    @Test
-    @DisplayName("点赞提案校验文章存在、非本人且未点赞，确认后调用既有服务")
-    void likeTarget_prepareAndExecute() {
-        stubArticle(12L, "设计文章", 8L);
-        when(userLikeService.batchStatus(any())).thenReturn(new LikeBatchStatusResult(Map.of()));
-
-        AgentActionDraft draft = likeTool.prepare(context, Map.of("targetType", 1, "targetId", 12L));
-        assertEquals(Map.of("targetType", 1, "targetId", 12L), draft.params());
-        assertEquals("给文章《设计文章》点赞", draft.previewSummary());
-        assertFalse(draft.editable());
-
-        likeTool.executeConfirmed(1L, draft.params());
-        verify(userLikeService).handleAction(new LikeActionRequest(1, 12L, 1));
-    }
-
-    @Test
-    @DisplayName("点赞自己的文章、已点赞、目标不存在时拒绝提案")
-    void likeTarget_validation() {
-        stubArticle(12L, "我的文章", 1L);
-        AgentToolException own = assertThrows(AgentToolException.class,
-                () -> likeTool.prepare(context, Map.of("targetType", 1, "targetId", 12L)));
-        assertEquals("不能点赞自己的文章", own.getMessage());
-
-        when(articleService.getArticlePreviewByIds(anyList(), eq(false))).thenReturn(Map.of());
-        AgentToolException missing = assertThrows(AgentToolException.class,
-                () -> likeTool.prepare(context, Map.of("targetType", 1, "targetId", 99L)));
-        assertEquals("文章不存在或已删除", missing.getMessage());
-
-        stubArticle(13L, "他人文章", 8L);
-        when(userLikeService.batchStatus(any())).thenReturn(new LikeBatchStatusResult(Map.of("13", true)));
-        AgentToolException liked = assertThrows(AgentToolException.class,
-                () -> likeTool.prepare(context, Map.of("targetType", 1, "targetId", 13L)));
-        assertEquals("已经点过赞了，无需重复操作", liked.getMessage());
-
-        when(userLikeService.batchStatus(any())).thenReturn(new LikeBatchStatusResult(Map.of("13", false)));
-        AgentToolException notLiked = assertThrows(AgentToolException.class,
-                () -> unlikeTool.prepare(context, Map.of("targetType", 1, "targetId", 13L)));
-        assertEquals("尚未点赞，无需取消", notLiked.getMessage());
-
-        AgentToolException badType = assertThrows(AgentToolException.class,
-                () -> likeTool.prepare(context, Map.of("targetType", 3, "targetId", 13L)));
-        assertEquals("targetType 只能是 1（文章）或 2（评论）", badType.getMessage());
-    }
-
-    @Test
-    @DisplayName("评论取消点赞要求已点赞；已点赞时重复点赞被拒")
-    void unlikeTarget_commentAndConflict() {
-        Comment comment = new Comment();
-        comment.setId(30L);
-        when(commentService.getById(30L)).thenReturn(comment);
-        when(userLikeService.batchStatus(any())).thenReturn(new LikeBatchStatusResult(Map.of("30", true)));
-
-        AgentActionDraft draft = unlikeTool.prepare(context, Map.of("targetType", 2, "targetId", 30L));
-        assertEquals("取消点赞评论 #30", draft.previewSummary());
-
-        unlikeTool.executeConfirmed(1L, draft.params());
-        verify(userLikeService).handleAction(new LikeActionRequest(2, 30L, 2));
-
-        AgentToolException liked = assertThrows(AgentToolException.class,
-                () -> likeTool.prepare(context, Map.of("targetType", 2, "targetId", 30L)));
-        assertEquals("已经点过赞了，无需重复操作", liked.getMessage());
     }
 
     @Test
@@ -320,9 +245,9 @@ class AgentWriteToolsTest {
     @DisplayName("写工具直接执行路径一律拒绝")
     void abstractWriteTool_executeAlwaysThrows() {
         AgentToolException exception = assertThrows(AgentToolException.class,
-                () -> likeTool.execute(context, Map.of("targetType", 1, "targetId", 12L)));
+                () -> collectTool.execute(context, Map.of("articleId", 12L)));
         assertTrue(exception.getMessage().contains("必须由用户确认"));
-        verify(userLikeService, never()).handleAction(any());
+        verify(collectionListService, never()).addArticleToList(any(), any());
     }
 
     private void stubArticle(Long id, String title, Long authorId) {
