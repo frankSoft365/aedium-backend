@@ -65,8 +65,11 @@ sync_env() {
         if [ -n "$val" ] && [[ ! $val =~ ^your_ ]] && [ "$val" != "xxx" ]; then
             continue
         fi
-        [ -t 0 ] || die ".env 中 $key 为空或仍是占位值，编辑 .env 后重跑"
-        read -r -s -p "请输入 $key（输入不回显）: " val
+        [ -t 0 ] || die ".env 中 $key 为空或仍是占位值，且当前无交互终端；编辑 .env 填好 $key 后重跑"
+        if ! read -r -s -p "请输入 $key（输入不回显）: " val; then
+            echo
+            die "读取 $key 输入失败（EOF/中断）；编辑 .env 填好后重跑"
+        fi
         echo
         [ -n "$val" ] || die "$key 不能为空"
         env_set "$key" "$val"
