@@ -1,161 +1,197 @@
 #!/bin/bash
+# 一键升级部署：拉代码 -> 补齐/校验 .env -> 起基础设施 -> 按库内实际状态执行增量 SQL -> 打包 -> 重建 app 容器
+# 在服务器仓库根目录执行：bash deploy.sh
+set -euo pipefail
+cd "$(dirname "$0")"
 
-set -e
+APP_CONTAINER=aedium-app
+JAR=target/aedium-backend-0.0.1-SNAPSHOT.jar
+REQUIRED_KEYS=(
+    MYSQL_ROOT_PASSWORD
+    OSS_ACCESS_KEY_ID
+    OSS_ACCESS_KEY_SECRET
+    FRANK_API_ACCESS_KEY_ID
+    FRANK_API_ACCESS_KEY_SECRET
+    FRANK_API_BASE_URL
+    AGENT_LLM_API_KEY
+)
 
-echo "=========================================="
-echo "  Aedium Backend 部署脚本"
-echo "=========================================="
+log()  { echo "[INFO] $*"; }
+ok()   { echo "[OK] $*"; }
+die()  { echo "[ERROR] $*" >&2; exit 1; }
 
-check_docker() {
-    if ! command -v docker &> /dev/null; then
-        echo "[ERROR] Docker 未安装，请先安装 Docker"
-        exit 1
-    fi
-    if ! command -v docker-compose &> /dev/null; then
-        echo "[ERROR] Docker Compose 未安装，请先安装 Docker Compose"
-        exit 1
-    fi
-    echo "[OK] Docker 和 Docker Compose 已安装"
+if docker compose version >/dev/null 2>&1; then
+    COMPOSE=(docker compose)
+elif command -v docker-compose >/dev/null 2>&1; then
+    COMPOSE=(docker-compose)
+else
+    die "Docker Compose 未安装（docker compose 插件或 docker-compose 均可）"
+fi
+command -v docker >/dev/null 2>&1 || die "Docker 未安装"
+command -v mvn    >/dev/null 2>&1 || die "Maven 未安装"
+command -v git    >/dev/null 2>&1 || die "git 未安装"
+[ -f "$HOME/.m2/settings.xml" ] || die "缺少 $HOME/.m2/settings.xml（GitHub Packages 认证），配置后再跑"
+
+env_value() { sed -n "s/^$1=//p" .env | head -1; }
+
+env_set() {
+    NEWVAL="$2" awk -v k="$1" \
+        '{ if (index($0, k "=") == 1) print k "=" ENVIRON["NEWVAL"]; else print }' \
+        .env > .env.tmp && mv .env.tmp .env
+    chmod 600 .env
 }
 
-check_maven() {
-    if ! command -v mvn &> /dev/null; then
-        echo "[ERROR] Maven 未安装，请先安装 Maven"
-        exit 1
+sync_env() {
+    if [ ! -f .env ]; then
+        cp .env.example .env
+        chmod 600 .env
+        log ".env 不存在，已从 .env.example 创建"
     fi
-    echo "[OK] Maven 已安装"
-}
-
-check_github_credentials() {
-    echo "[INFO] 检查 GitHub Packages 认证配置..."
-    
-    MAVEN_CONFIG="$HOME/.m2/settings.xml"
-    
-    if [ ! -f "$MAVEN_CONFIG" ]; then
-        echo "[WARNING] $MAVEN_CONFIG 不存在"
-        echo "[INFO] 需要配置 GitHub Packages 认证"
-        echo "[INFO] 在 $MAVEN_CONFIG 中添加："
-        echo ""
-        echo "<settings>"
-        echo "  <servers>"
-        echo "    <server>"
-        echo "      <id>github</id>"
-        echo "      <username>frankSoft365</username>"
-        echo "      <password>your_github_personal_access_token</password>"
-        echo "    </server>"
-        echo "  </servers>"
-        echo "</settings>"
-        echo ""
-        read -p "是否现在创建/编辑 settings.xml？(y/n): " -n 1 -r
-        echo
-        if [[ $REPLY =~ ^[Yy]$ ]]; then
-            mkdir -p "$HOME/.m2"
-            cat > "$MAVEN_CONFIG" << 'EOF'
-<settings>
-  <servers>
-    <server>
-      <id>github</id>
-      <username>frankSoft365</username>
-      <password>your_github_personal_access_token</password>
-    </server>
-  </servers>
-</settings>
-EOF
-            echo "[OK] settings.xml 已创建，请编辑并填写 personal access token"
-            vim "$MAVEN_CONFIG"
+    local line key added=0
+    while IFS= read -r line; do
+        key=${line%%=*}
+        [[ $key =~ ^[A-Z0-9_]+$ ]] || continue
+        if ! grep -q "^$key=" .env; then
+            printf '%s\n' "$line" >> .env
+            added=$((added + 1))
+            log "补充新增配置项: $key（默认值来自 .env.example）"
         fi
+    done < .env.example
+    [ "$added" -eq 0 ] && log ".env 配置项已齐全"
+
+    local val
+    for key in "${REQUIRED_KEYS[@]}"; do
+        val=$(env_value "$key")
+        if [ -n "$val" ] && [[ ! $val =~ ^your_ ]] && [ "$val" != "xxx" ]; then
+            continue
+        fi
+        [ -t 0 ] || die ".env 中 $key 为空或仍是占位值，编辑 .env 后重跑"
+        read -r -s -p "请输入 $key（输入不回显）: " val
+        echo
+        [ -n "$val" ] || die "$key 不能为空"
+        env_set "$key" "$val"
+        ok "$key 已写入 .env"
+    done
+}
+
+pull_code() {
+    [ -z "$(git status --porcelain)" ] || die "服务器工作区有未提交修改，先处理后再部署"
+    git fetch origin
+    local incoming
+    incoming=$(git log --oneline HEAD..FETCH_HEAD)
+    if [ -z "$incoming" ]; then
+        log "代码已是最新（$(git rev-parse --short HEAD)）"
     else
-        echo "[OK] settings.xml 已存在"
+        log "本次更新提交:"
+        echo "$incoming"
+        git merge --ff-only FETCH_HEAD
+        ok "代码已更新到 $(git rev-parse --short HEAD)"
     fi
 }
 
-create_env() {
-    if [ -f .env ]; then
-        echo "[INFO] .env 文件已存在，跳过创建"
-        return
-    fi
-    
-    echo "[INFO] 创建 .env 文件..."
-    cp .env.example .env
-    echo "[OK] .env 文件已创建，请编辑后重新运行脚本"
-    echo ""
-    echo "需要填写的配置项："
-    echo "  - MYSQL_ROOT_PASSWORD: MySQL 密码"
-    echo "  - OSS_ACCESS_KEY_ID: 阿里云 OSS AccessKey ID"
-    echo "  - OSS_ACCESS_KEY_SECRET: 阿里云 OSS AccessKey Secret"
-    echo "  - FRANK_API_ACCESS_KEY_ID: Frank API AccessKey ID"
-    echo "  - FRANK_API_ACCESS_KEY_SECRET: Frank API AccessKey Secret"
-    echo ""
-    read -p "是否现在编辑 .env 文件？(y/n): " -n 1 -r
-    echo
-    if [[ $REPLY =~ ^[Yy]$ ]]; then
-        vim .env
-    fi
+mysql_exec() {
+    docker exec -i -e MYSQL_PWD="$MYSQL_ROOT_PASSWORD" "$MYSQL_CID" \
+        mysql --default-character-set=utf8mb4 -uroot aedium "$@"
 }
 
-build_project() {
-    echo "[INFO] 开始打包项目..."
+# 探针：脚本首条 DDL 的对象（表或列）是否已存在，以库内实际状态判断是否执行过
+probe_of() {
+    awk '
+        /CREATE TABLE/ { if (match($0, /`[^`]+`/)) { print "table " substr($0, RSTART+1, RLENGTH-2); exit } }
+        /ALTER TABLE/  { if (match($0, /`[^`]+`/)) tbl = substr($0, RSTART+1, RLENGTH-2) }
+        /ADD COLUMN/   { if (tbl != "" && match($0, /`[^`]+`/)) { print "column " tbl " " substr($0, RSTART+1, RLENGTH-2); exit } }
+    ' "$1"
+}
+
+object_exists() {
+    local kind=$1 name=$2 col=${3:-} n
+    [[ $name =~ ^[A-Za-z0-9_]+$ ]] || die "非法对象名: $name"
+    if [ "$kind" = table ]; then
+        n=$(mysql_exec -N -B -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='$name';")
+    else
+        [[ $col =~ ^[A-Za-z0-9_]+$ ]] || die "非法列名: $col"
+        n=$(mysql_exec -N -B -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='$name' AND column_name='$col';")
+    fi
+    [ "$n" -ge 1 ]
+}
+
+apply_sql() {
+    local f probe kind name col
+    for f in $(ls sql/V*.sql | sort -V); do
+        probe=$(probe_of "$f")
+        [ -n "$probe" ] || die "$f 首条 DDL 不是 CREATE TABLE / ALTER ADD COLUMN，无法自动判断，请手动执行"
+        read -r kind name col <<< "$probe"
+        if object_exists "$kind" "$name" "$col"; then
+            log "跳过 $f（${name}${col:+.$col} 已存在）"
+        else
+            log "执行 $f"
+            mysql_exec < "$f"
+            object_exists "$kind" "$name" "$col" || die "$f 执行后探针对象仍不存在，请检查"
+            ok "$f 完成"
+        fi
+    done
+}
+
+start_infra() {
+    "${COMPOSE[@]}" up -d mysql-container redis-container es-container
+    MYSQL_CID=$("${COMPOSE[@]}" ps -q mysql-container)
+    [ -n "$MYSQL_CID" ] || die "mysql 容器未启动"
+    local i status
+    for i in $(seq 1 60); do
+        status=$(docker inspect -f '{{.State.Health.Status}}' "$MYSQL_CID" 2>/dev/null || echo starting)
+        [ "$status" = healthy ] && break
+        sleep 2
+    done
+    [ "$status" = healthy ] || die "mysql 容器 120s 内未 healthy"
+    # mysql:8 首次初始化期间临时库也能通过 healthcheck；等初始化收尾（第二条 ready for connections）或 init 表已落库
+    local n ready=0
+    for i in $(seq 1 90); do
+        n=$(docker logs "$MYSQL_CID" 2>&1 | grep -c 'ready for connections' || true)
+        if object_exists table user || [ "$n" -ge 2 ]; then ready=1; break; fi
+        sleep 2
+    done
+    [ "$ready" -eq 1 ] || die "mysql 初始化 180s 内未完成，请查看 docker logs $MYSQL_CID"
+    ok "mysql/redis/es 就绪"
+}
+
+build_and_restart() {
+    log "打包（跳过测试）"
     mvn clean package -DskipTests
-    if [ ! -f target/aedium-backend-0.0.1-SNAPSHOT.jar ]; then
-        echo "[ERROR] 打包失败，未找到 jar 文件"
-        exit 1
-    fi
-    echo "[OK] 项目打包成功"
+    [ -f "$JAR" ] || die "打包失败，未找到 $JAR"
+    ok "打包成功"
+    log "重建并重启 app 容器（mysql/redis/es 不动）"
+    "${COMPOSE[@]}" up -d --build --force-recreate app-container
 }
 
-start_containers() {
-    echo "[INFO] 启动容器..."
-    docker-compose up -d
-    echo "[OK] 容器启动成功"
-}
-
-show_status() {
-    echo ""
-    echo "=========================================="
-    echo "  部署状态"
-    echo "=========================================="
-    docker-compose ps
-    echo ""
-    echo "访问地址: http://localhost:8081"
-    echo ""
-    echo "常用命令:"
-    echo "  查看日志: docker-compose logs -f"
-    echo "  停止服务: docker-compose down"
-    echo "  重启服务: docker-compose restart"
+verify() {
+    local cid i
+    cid=$("${COMPOSE[@]}" ps -q app-container)
+    for i in $(seq 1 90); do
+        if docker logs "$cid" 2>&1 | grep -q 'Started AediumBackendApplication'; then
+            ok "应用启动成功"
+            "${COMPOSE[@]}" ps
+            echo ""
+            echo "访问地址: http://localhost:8081"
+            echo "查看日志: ${COMPOSE[*]} logs -f app-container"
+            return
+        fi
+        sleep 2
+    done
+    docker logs --tail 50 "$cid" >&2
+    die "180s 内未见启动成功日志，以上为最后日志"
 }
 
 main() {
-    check_docker
-    check_maven
-    
-    echo ""
-    echo "步骤 1/4: 配置 GitHub Packages 认证"
-    echo "--------------------------------------"
-    check_github_credentials
-    
-    echo ""
-    echo "步骤 2/4: 创建环境变量文件"
-    echo "--------------------------------------"
-    create_env
-    
-    echo ""
-    read -p "是否继续部署？(y/n): " -n 1 -r
-    echo
-    if [[ ! $REPLY =~ ^[Yy]$ ]]; then
-        echo "[INFO] 部署已取消"
-        exit 0
-    fi
-    
-    echo ""
-    echo "步骤 3/4: 打包项目"
-    echo "--------------------------------------"
-    build_project
-    
-    echo ""
-    echo "步骤 4/4: 启动容器"
-    echo "--------------------------------------"
-    start_containers
-    show_status
+    echo "=========================================="
+    echo "  Aedium Backend 一键升级部署"
+    echo "=========================================="
+    pull_code
+    sync_env
+    MYSQL_ROOT_PASSWORD=$(env_value MYSQL_ROOT_PASSWORD)
+    start_infra
+    apply_sql
+    build_and_restart
+    verify
 }
 
 main
