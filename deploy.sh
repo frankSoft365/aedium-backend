@@ -78,7 +78,8 @@ sync_env() {
 }
 
 pull_code() {
-    [ -z "$(git status --porcelain)" ] || die "服务器工作区有未提交修改，先处理后再部署"
+    # 未跟踪文件（如 .env.bak）不挡 ff-only 合并，只检查已跟踪修改
+    [ -z "$(git status --porcelain --untracked-files=no)" ] || die "服务器工作区有已跟踪文件的未提交修改，先处理后再部署"
     git fetch origin
     local incoming
     incoming=$(git log --oneline HEAD..FETCH_HEAD)
